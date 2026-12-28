@@ -2033,10 +2033,9 @@ function rigUpdate(dt) {
     const ev = r.back ? 4 : r.d < o.full ? 1 : r.d < o.full * 1.6 ? 2 : 3; if (ev > 1 && (RIG.n + i) % ev) continue;
     if (L) rigPose(r, Math.min(r.acc, 0.15)); else { if (r.auto) rigMotion(r, r.acc); rigFlat(r); } r.acc = 0;
   }
-  vehUpdate(dt);
 }
 function rigRefresh() { const L = rigLv(); for (const r of RIG.list) { r.init = false; if (!L) { if (r.skin) rigDrop(r); rigFlat(r); } }
-  if (!L) for (const c of RIG.veh) { if (c.ch) { c.ch.rotation.set(0, 0, 0); c.ch.position.y = 0; } c.p = c.r = c.pv = c.rv = c.st = c.st0 = 0; for (const w of c.W) { w.h.rotation.y = w.base; w.m.rotation.x = 0; } } RIG.scan = 0; }
+  for (const c of RIG.veh) { if (!suspLv()) suspFlat(c); if (!L) { c.st = c.st0 = 0; for (const w of c.W) if (w.m) { w.h.rotation.y = w.base; w.m.rotation.x = 0; } } } RIG.scan = 0; }
 // اللاعب نفسه في انعكاس الإزاز
 function rigMe(g) { const r = g.userData.rig, now = performance.now(), dt = clamp((now - (r.tm || now)) / 1000, 0, 0.15); r.tm = now; rigTmp(); if (rigLv()) { if (dt > 0.001 || !r.init) rigPose(r, dt); } else rigFlat(r); }
 const rigFree = g => { const r = g.userData && g.userData.rig; if (!r) return; rigDrop(r); for (const m of r.parts) m.geometry.dispose(); const i = RIG.list.indexOf(r); if (i >= 0) RIG.list.splice(i, 1); const j = RIG.act.indexOf(r); if (j >= 0) RIG.act.splice(j, 1); };
@@ -2121,33 +2120,158 @@ let VW = null;   // وقت البناء: لو شغال، العجل مابيتد
 const vehBody = (mk, z) => { const o = VW; VW = []; VW.z = z; try { const g = mk(); g.__wh = VW; return g; } finally { VW = o; } };
 const vehTurn = g => { if (VW) for (const q of VW) { const x = q.x; q.x = -q.z; q.z = x; q.a = q.a === 'x' ? 'z' : 'x'; } return g.rotateY(-Math.PI / 2); };   // الشكل بيتلف بعد التجميع: العجل كمان
 const wheelGeo = (r, w) => ssKeep('wh' + r.toFixed(3) + '/' + w.toFixed(3), lv => partsGeo([{ g: lv ? ssWheel(r, w, lv) : new THREE.CylinderGeometry(r, r, w, 14).rotateZ(Math.PI / 2), c: lv ? null : TIRE }]));
-// body: الجسم من غير عجل. f: اتجاه قدام ('x' أو '-z'). ch: الجزء اللي بيتهز على التعليق
-function vehRig(root, ch, body, f) {
+// ---------- التعليق: زنبرك ومساعد لكل عجلة لوحدها ----------
+// f: تردد الزنبرك (هرتز) · z: المساعد · rg/pg: ميل الجسم بالدرجات لكل 1g في اللفة/الفرملة · bu/dr: مشوار العجلة لفوق/لتحت (متر)
+// coil: ياي باين، [قدام، فوق] مكان ربطته في الجسم بالنسبة للعجلة
+// ax: 0 مستقل، 1 كوبري ورا، 2 كوبري في كل المحاور · sq: بتنزل قد إيه بالحمولة الكاملة · m: وزن الحمولة بالنسبة لوزنها
+const _sk = (f, z, rg, pg, bu, dr, ax = 0, sq = 0.03, m = 0.3, x) => ({ f, z, rg, pg, bu, dr, ax, sq, m, vy: 1.1, ...x });   // vy: أقصى سرعة لفوق (متر/ث)
+const SUSPK = {
+  car: _sk(1.3, 0.3, 5.5, 3.2, 0.07, 0.08), truck: _sk(1.5, 0.24, 5, 2.6, 0.085, 0.1, 2, 0.05, 0.8),
+  hatch: _sk(1.45, 0.32, 5, 3, 0.065, 0.08), sedan: _sk(1.25, 0.3, 5.5, 3.3, 0.07, 0.085), cross: _sk(1.35, 0.3, 6, 3.5, 0.085, 0.1), suv: _sk(1.4, 0.28, 6.5, 3.8, 0.11, 0.13, 1, 0.03, 0.3, { coil: [0, 0.34] }),
+  exec: _sk(1.05, 0.38, 4, 2.4, 0.075, 0.09), luxsuv: _sk(0.95, 0.46, 2.8, 1.8, 0.11, 0.13, 0, 0, 0.3, { air: 0.05 }), sport: _sk(2.0, 0.4, 2.6, 1.5, 0.05, 0.05), super: _sk(2.4, 0.44, 1.8, 1.1, 0.04, 0.04),
+  pickup: _sk(1.6, 0.25, 6, 3, 0.1, 0.11, 1, 0.075, 0.6), pickup2: _sk(1.6, 0.25, 6, 3, 0.1, 0.11, 1, 0.075, 0.55), van: _sk(1.5, 0.27, 6.5, 3.2, 0.08, 0.09, 1, 0.055, 0.7, { vy: 0.9 }), boxt: _sk(1.6, 0.26, 6, 2.6, 0.09, 0.1, 2, 0.065, 1, { vy: 0.75 }),
+  dump: _sk(1.7, 0.22, 5, 2.2, 0.1, 0.1, 2, 0.075, 1.6, { vy: 0.75 }), flat: _sk(1.7, 0.22, 4.5, 1.6, 0.09, 0.1, 2, 0.07, 2, { vy: 0.75 }), mixer: _sk(1.6, 0.22, 6, 2.2, 0.1, 0.1, 2, 0.075, 1.5, { vy: 0.75 }), tanker: _sk(1.6, 0.2, 6, 2.4, 0.1, 0.1, 2, 0.075, 1.6, { vy: 0.75 }),
+  pump: _sk(1.7, 0.24, 5, 1.8, 0.09, 0.1, 2, 0.03, 0.3, { vy: 0.7 }), crane: _sk(1.7, 0.26, 4.5, 1.6, 0.09, 0.1, 2, 0.03, 0.3, { vy: 0.7 }),
+  loader: _sk(2.1, 0.22, 3, 2, 0.05, 0.03, 2, 0.03, 0.3, { vy: 0.6 }), roller: _sk(3, 0.5, 2, 1.2, 0.03, 0.02, 2, 0.03, 0.3, { vy: 0.5 }), excav: _sk(3, 0.5, 1, 1, 0.03, 0.02, 0, 0.03, 0.3, { vy: 0.4 }),   // مفيش زنبرك: الكاوتش (أو الجنزير) بس
+  scooter: _sk(1.8, 0.24, 0, 4.5, 0.06, 0.05, 0, 0.03, 0.3, { coil: [0.12, 0.34] }), moto: _sk(1.7, 0.27, 0, 5, 0.08, 0.06, 0, 0.03, 0.3, { coil: [0.2, 0.36] }), moto250: _sk(1.7, 0.3, 0, 5.5, 0.09, 0.07, 0, 0.03, 0.3, { coil: [0.22, 0.4] }), trike: _sk(1.9, 0.2, 4, 3, 0.06, 0.06, 1, 0.05, 0.8), bike: _sk(6, 0.6, 0, 0.5, 0.005, 0.005),
+  jeep: _sk(1.6, 0.25, 6, 3.6, 0.12, 0.13, 2, 0.03, 0.3, { coil: [0, 0.36] }), apc: _sk(1.4, 0.28, 5, 3, 0.12, 0.13), mlrs: _sk(1.4, 0.26, 5.5, 2.6, 0.11, 0.12, 2), tank: _sk(1.05, 0.33, 2.6, 5, 0.12, 0.12),
+};
+const suspLv = () => { if (!rigLv()) return 0; const v = settings.susp; return v === 0 || v === 1 || v === 2 ? v : 2; };
+// ارتفاع الأرض وخشونتها في أي نقطة (نفس الأرض المرسومة: الشارع، البردورة، الرصيف، الرمل)
+const _sg = { r: 0, c: false };
+function sGround(x, z) {
+  _sg.c = false; _sg.r = 0.0035;   // أسفلت
+  if (x > 2500) return 0;   // الصين
+  if (x >= STREET.x0 && x <= STREET.x1) {
+    if (Math.abs(z - 9) > 9) { _sg.r = 0.001; return z > 9 ? 0 : 0.16; }
+    const a = Math.abs(z - 5.05), b = Math.abs(z - 12.95); _sg.c = a < 1 || b < 1 || z > 16;
+    if (a < 0.125 || b < 0.125) return 0.2; if (z < 5.05 || (z > 12.95 && z < 17)) { _sg.r = 0.002; return 0.16; } return 0;
+  }
+  if (z > 5 && z < 13 && (x > CAP.x0 - 5 && x < MIL.x1 - 10)) return 0.01;   // الطريق الصحراوي وطريق القاعدة
+  if (x < CAP.x1 && x > CAP.x0) { for (const c of CAP_COLS) if (x > c.x1 && x < c.x1 + 10) { _sg.r = 0.009; return 0.01; } _sg.r = 0.016; return -0.012; }   // شوارع رمل مدكوك، وأرض المواقع
+  if (x < STREET.x0) { if (z > 17 && x > GPARK.x0 && x < GPARK.x1) { _sg.c = z < 18; _sg.r = 0.008; return 0.05; } _sg.r = z > 17 ? 0.004 : 0.016; return z > 17 ? 0 : -0.012; }
+  if (x > 430 && x < 440) return 0.01; _sg.r = 0.02; return -0.014;   // رمل الأرض العسكرية
+}
+const sRough = (x, z) => Math.sin(x * 1.9 + z * 0.7) * 0.55 + Math.sin(x * 0.83 - z * 1.7 + 1.3) * 0.6 + Math.sin(x * 3.7 + z * 2.9 + 0.5) * 0.22 + Math.sin(x * 0.37 + z * 0.29) * 0.7;
+// العجلة مدوّرة: بتبدأ تطلع البردورة قبل ما مركزها يوصلها
+const _sOff = [-0.96, -0.85, -0.66, -0.36, 0.36, 0.66, 0.85, 0.96].map(o => [o, 1 - Math.sqrt(1 - o * o)]);
+function sWheelY(x, z, r, fx, fz) { let h = sGround(x, z); const a = _sg.r; if (_sg.c) for (const [o, d] of _sOff) h = Math.max(h, sGround(x + fx * o * r, z + fz * o * r) - d * r); return h + sRough(x, z) * a; }
+// الكوبري والورق (سوست النقل) والياي: بيبانوا تحت العربيات العالية لما تقرّب
+const suspAxleGeo = (t, r, leaf) => ssKeep('axl' + (leaf ? '' : 'c') + t.toFixed(2) + '/' + r.toFixed(2), () => { const P = [pC(r * 0.13, t, 0, 0, 0, '#23262b', 'x', 10), pC(r * 0.3, 0.2, 0, 0, 0, '#2b2f35', 'z', 12)]; if (leaf) for (const s of [-1, 1]) for (let i = 0; i < 3; i++) P.push(pB(0.075, 0.02, r * (2.3 - i * 0.55), s * (t / 2 - 0.3), r * 0.2 + 0.03 - i * 0.022, 0, '#3a3f46')); return partsGeo(P); });
+const suspCoilGeo = () => ssKeep('coil', () => {
+  const N = 84, T = 7, R = 0.055, w = 0.014, pos = [], nor = [], idx = [];
+  for (let i = 0; i <= N; i++) { const a = i / N * T * Math.PI * 2, c = Math.cos(a), s = Math.sin(a); for (let k = 0; k < 4; k++) { const b = k * Math.PI / 2, u = Math.cos(b), v = Math.sin(b); pos.push(c * (R + u * w), i / N * 0.8 + 0.18 + v * w * 1.6, s * (R + u * w)); nor.push(c * u, v, s * u); if (i < N) { const q = i * 4 + k, n = i * 4 + (k + 1) % 4; idx.push(q, q + 4, n, n, q + 4, n + 4); } } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx);
+  return partsGeo([{ g, c: '#c9a227' }, pC(0.034, 0.5, 0, 0.25, 0, '#1b1d21', 'y', 10), pC(0.014, 0.55, 0, 0.72, 0, '#c9ccd1', 'y', 8)]);
+});
+// body: الجسم من غير عجل. f: اتجاه قدام ('x' أو '-z'). ch: الجزء اللي على التعليق. kind: نوع التعليق
+function vehRig(root, ch, body, f, kind = 'car', pads) {
   const W = []; for (const q of body.geometry.__wh || []) {
     const h = new THREE.Group(), m = ssMesh(wheelGeo(q.r, q.w), fleetMat()); m.castShadow = true; h.position.set(q.x, q.y, q.z);
-    const base = q.a === 'x' ? (q.x < 0 ? Math.PI : 0) : q.z > 0 ? -Math.PI / 2 : Math.PI / 2; h.rotation.y = base; h.add(m); root.add(h);
-    W.push({ h, m, r: q.r, base, dir: f === 'x' ? Math.sin(base) : -Math.cos(base), along: f === 'x' ? q.x : -q.z });   // dir: محور العجلة بالنسبة لاتجاه الدوران
+    const base = q.a === 'x' ? (q.x < 0 ? Math.PI : 0) : q.z > 0 ? -Math.PI / 2 : Math.PI / 2; h.rotation.y = base; if (f !== 'x') h.rotation.order = 'ZYX'; h.add(m); root.add(h);
+    W.push({ h, m, r: q.r, y: q.y, base, dir: f === 'x' ? Math.sin(base) : -Math.cos(base), al: f === 'x' ? q.x : -q.z, ri: f === 'x' ? q.z : q.x });   // dir: محور العجلة بالنسبة لاتجاه الدوران
   }
-  const mx = Math.max(...W.map(w => w.along)), mn = Math.min(...W.map(w => w.along)); for (const w of W) w.front = w.along > mx - 0.05 && mx - mn > 0.4;
-  const v = { root, ch, W, f, wb: Math.max(0.6, mx - mn), init: false, x: 0, z: 0, yaw: 0, v: 0, a: 0, yr: 0, st: 0, p: 0, pv: 0, r: 0, rv: 0, moto: W.length < 3 }; RIG.veh.push(v); root.userData.veh = v; return root;
+  return suspInit(root, ch, W, f, kind, pads);
+}
+// pads: نقط ارتكاز من غير عجلة مرسومة (جنزير الدبابة، ودرفيل الهراس)
+function suspInit(root, ch, W, f, kind, pads) {
+  if (pads) for (const [al, ri, r] of pads) W.push({ h: null, m: null, r, y: r, al, ri });
+  const S = SUSPK[kind] || SUSPK.car, n = W.length, mx = Math.max(...W.map(w => w.al)), mn = Math.min(...W.map(w => w.al)); for (const w of W) { w.front = w.al > mx - 0.05 && mx - mn > 0.4; w.g = w.g0 = w.u = 0; }
+  const cg = W.reduce((s, w) => s + w.al, 0) / n, sa = W.reduce((s, w) => s + (w.al - cg) ** 2, 0) / n, sr = W.reduce((s, w) => s + w.ri ** 2, 0) / n;
+  // الكباري: كل عجلتين على نفس المحور
+  const ax = []; for (const w of W) { if (!w.h || (S.ax === 1 && w.front) || !S.ax || w.ax) continue; const o = W.find(q => q !== w && q.h && Math.abs(q.al - w.al) < 0.05 && q.ri * w.ri < 0); if (o) { const a = { l: w.ri < 0 ? w : o, r: w.ri < 0 ? o : w, al: w.al, t: Math.abs(w.ri - o.ri), m: null }; w.ax = o.ax = a; ax.push(a); } }
+  const v = { root, ch, W, f, S, kind, ax, tr: null, cg, sa: Math.max(0.05, sa), sr, hc: W[0].r, wb: Math.max(0.6, mx - mn), init: false, x: 0, z: 0, ry: 0, yaw: 0, v: 0, a: 0, yr: 0, st: 0, st0: 0, moto: n < 3, Y: 0, Yv: 0, p: 0, pv: 0, r: 0, rv: 0, load: 0, ld: 0, occ: 0, oc: 0, cy: 0, qY: 0, qp: 0, qr: 0, still: 0, on: false };
+  RIG.veh.push(v); root.userData.veh = v; return root;
+}
+const suspFlat = c => { if (!c.on) return; c.on = false; c.init = false; if (c.ch) { c.ch.position.set(0, 0, 0); c.ch.rotation.set(0, 0, 0); } if (c.tr) { c.tr.position.set(0, 0, 0); c.tr.rotation.set(0, 0, 0); } for (const w of c.W) if (w.h) { w.h.position.y = w.y; if (w.m) { if (c.f === 'x') w.h.rotation.x = 0; else w.h.rotation.z = 0; } } for (const a of c.ax) if (a.m) a.m.visible = false; if (c.co) for (const q of c.co) q.m.visible = false; };
+// أقرب سطح لنقط الارتكاز (وضع الاتزان)
+function suspPlane(c, key, o) { let y = 0, p = 0, r = 0; for (const w of c.W) { const g = w[key]; y += g; p += g * (w.al - c.cg); r -= g * w.ri; } const n = c.W.length; o.y = y / n; o.p = p / n / c.sa; o.r = c.sr > 0.01 ? r / n / c.sr : 0; return o; }
+const _sp = { y: 0, p: 0, r: 0 };
+const suspSq = (c, w) => { const S = c.S; return c.ld * S.sq * (c.moto || c.wb < 0.7 ? 1 : 0.25 + 0.75 * clamp((c.cg + c.wb / 2 - w.al) / c.wb, 0, 1.2)) + (S.air ? S.air * (1 - c.oc) : c.oc * (c.moto ? 0.02 : 0.05 / (1 + c.wb * c.wb))); };
+const suspPose = (o, f, y, p, r, hc) => { if (f === 'x') { o.rotation.set(r, 0, p); o.position.set(hc * p, y, -hc * r); } else { o.rotation.set(p, 0, -r); o.position.set(-hc * r, y, -hc * p); } };
+function suspStep(c, dt, moved, d, fx, fz) {
+  const S = c.S, W = c.W, n = W.length, g0 = sGround(c.x, c.z), rel = Math.abs(c.ry - g0) > 0.3 ? c.ry - g0 : 0;   // لو العربية على سطح مش في خريطة الأرض: ناخد الفرق بس
+  c.oc += (c.occ - c.oc) * (1 - Math.exp(-(S.air ? 1.6 : 7) * dt)); c.ld += (c.load - c.ld) * (1 - Math.exp(-3 * dt));
+  if (moved || !c.init2) for (const w of W) { w.g0 = w.g; w.g = rel + sWheelY(c.x + fx * w.al - fz * w.ri, c.z + fz * w.al + fx * w.ri, w.r, fx, fz); } else for (const w of W) w.g0 = w.g;
+  if (!c.init2) {   // أول ما تظهر: على وضع الاتزان على طول
+    c.init2 = true; c.ld = c.load; c.oc = c.occ; for (const w of W) { w.g0 = w.u = w.g; w.e = w.g - suspSq(c, w); } const o = suspPlane(c, 'e', _sp); c.Y = o.y; c.p = o.p; c.r = o.r; c.Yv = c.pv = c.rv = 0; c.cy = c.Y - c.cg * c.p; suspDraw(c); return;
+  }
+  const w1 = Math.PI * 2 * S.f / Math.sqrt(1 + c.ld * S.m), kk = w1 * w1, cc = 2 * S.z * w1, kp = 0.92 * c.sa, kr = 0.8 * c.sr, ag = clamp(c.a, -9, 6) / 9.81, lg = clamp(c.yr * c.v, -8, 8) / 9.81, RG = Math.PI / 180;
+  const wp2 = kk * c.sa / kp, wr2 = kr > 0.01 ? kk * c.sr / kr : 0, tp = S.pg * RG * ag * (ag > 0 ? 0.7 : 1) * wp2, tr = S.rg * RG * lg * wr2 * 1.5, pm = Math.min(0.9, 1.6 * S.vy / Math.sqrt(c.sa)), N = d > 55 ? clamp(Math.ceil(dt * 50), 1, 4) : clamp(Math.ceil(dt * 120), 1, 12), h = dt / N;
+  for (let s = 1; s <= N; s++) {
+    let F = 0, P = 0, R = 0, rg = 0; const k = s / N;
+    for (const w of W) {
+      const G = w.g0 + (w.g - w.g0) * k, u0 = w.u, a = w.al - c.cg, hi = c.Y + a * c.p - w.ri * c.r; let u = clamp(G, u0 - 3.5 * h, u0 + 5 * h); const air = u > G + 1e-4;   // الكاوتش بيتضغط: مفيش خبطة لحظية
+      u = Math.max(u, hi - S.dr - 0.001); w.u = u;
+      const x = u - hi + suspSqz(c, w), vd = clamp((u - u0) / h, -3, 3) - (c.Yv + a * c.pv - w.ri * c.rv); let f = kk * x + cc * (vd < 0 ? 1.3 : 0.7) * vd; const ov = u - hi - S.bu; if (ov > 0) f += vd > 0 ? 700 * ov + 9 * vd : 160 * ov;   // المصد: بيمتص الخبطة ومابيرجّعهاش
+      if (air || f < -9.81) f = -9.81; if (f > 40) f = 40; f /= n; F += f; P += f * a; R -= f * w.ri; rg -= u * w.ri / n;
+    }
+    c.Yv = clamp(c.Yv + F * h, -3, S.vy); c.pv = clamp(c.pv + (P / kp + tp) * h, -pm, pm);
+    if (kr > 0.01) c.rv = clamp(c.rv + (R / kr + 0.5 * wr2 * (rg / c.sr - c.r) - cc * 0.4 * c.rv + tr) * h, -1.1, 1.1);
+    c.Y += c.Yv * h; c.p = clamp(c.p + c.pv * h, -0.3, 0.3); c.r = clamp(c.r + c.rv * h, -0.3, 0.3);
+  }
+  const y0 = c.Y - c.cg * c.p; c.cy += (y0 - c.cy) * (1 - Math.exp(-7 * dt)); if (Math.abs(y0 - c.cy) > 0.5) c.cy = y0;
+  suspDraw(c);
+}
+const suspSqz = (c, w) => -suspSq(c, w);
+function suspDraw(c) {
+  const S = c.S; c.on = true; suspPose(c.ch, c.f, c.Y - c.cg * c.p - c.ry, c.p, c.r, c.hc);
+  for (const w of c.W) { const hi = c.Y + (w.al - c.cg) * c.p - w.ri * c.r; w.t = clamp(w.u, hi - S.dr, hi + S.bu); if (w.h) w.h.position.y = w.y + w.t - c.ry; }
+  if (c.tr) { const o = suspPlane(c, 'u', _sp); suspPose(c.tr, c.f, o.y - c.cg * o.p - c.ry, o.p, o.r, 0); }
+  if (c.moto) return;
+  // ميل العجلة: الكوبري بيميل العجلتين سوا، والمستقل كل واحدة بتميل سنّة مع مشوارها
+  for (const w of c.W) { if (!w.m) continue; const t = w.ax ? Math.atan((w.ax.l.t - w.ax.r.t) / w.ax.t) : c.r * 0.35 - Math.sign(w.ri) * (w.t - (c.Y + (w.al - c.cg) * c.p - w.ri * c.r)) * 0.45; if (c.f === 'x') w.h.rotation.x = t; else w.h.rotation.z = -t; }
+}
+// الكباري المرسومة: بتتعمل أول ما تقرّب من عربية ليها كباري
+function suspCoils(c, near) {
+  if (!c.co) { if (!near) return; c.co = []; for (const w of c.W) if (c.moto ? !w.front : w.ax) for (const s of c.moto ? [-1, 1] : [Math.sign(w.ri)]) { const m = ssMesh(suspCoilGeo(), fleetMat()); m.castShadow = false; m.position.x = c.moto ? s * 0.115 : w.ri - s * 0.3; m.position.z = -w.al; m.scale.set(c.moto ? 0.75 : 1, 1, c.moto ? 0.75 : 1); c.root.add(m); c.co.push({ m, w }); } }
+  const [da, dy] = c.S.coil; for (const { m, w } of c.co) { m.visible = near; if (!near) continue; const hi = c.Y + (w.al + da - c.cg) * c.p - m.position.x * c.r, y = w.y + w.t - c.ry, l = w.y + dy + hi - c.ry - y; m.position.y = y; m.scale.y = Math.hypot(l, da); m.rotation.x = -Math.atan2(da, l); }
+}
+function suspAxles(c, near) {
+  for (const a of c.ax) {
+    if (!near) { if (a.m) a.m.visible = false; continue; }
+    if (!a.m) { a.m = ssMesh(suspAxleGeo(Math.round((a.t - 0.2) * 50) / 50, a.l.r, !c.S.coil), fleetMat()); a.m.castShadow = false; if (c.f === 'x') a.m.position.x = a.al; else a.m.position.z = -a.al; a.m.rotation.order = 'ZYX'; if (c.f === 'x') { a.m.rotation.order = 'XYZ'; a.m.rotation.y = -Math.PI / 2; } c.root.add(a.m); }
+    const t = Math.atan((a.l.t - a.r.t) / a.t); a.m.visible = true; a.m.position.y = a.l.y + (a.l.t + a.r.t) / 2 - c.ry; if (c.f === 'x') a.m.rotation.x = t; else a.m.rotation.z = -t;
+  }
+}
+// الحمولة: طن على العربية ÷ حمولتها
+let _ldT = 0;
+function suspLoads(dt) {
+  if ((_ldT -= dt) > 0) return; _ldT = 0.4; if (!state || !state.vehicles) return;
+  for (const k of Object.keys(vehMeshes)) { const m = vehMeshes[k], c = m && m.userData.veh, v = state.vehicles[k]; if (!c || !v) continue; const cap = v.model && FLEET[v.model] ? FLEET[v.model].cap : 0; c.load = cap ? clamp(cargoWt(v) / cap, 0, 1.2) : 0; }
+  if (tTruckMesh && tTruckMesh.userData.veh && state.truck) tTruckMesh.userData.veh.load = clamp((state.truck.load || []).length / TRUCK.cap, 0, 1);
+}
+// العجلة والموتوسيكل الصغيرين: كل حاجة غير العجل على جزء لوحده
+function vehWrap(g, kind) {
+  const ch = new THREE.Group(), wh = g.userData.wheels; for (const o of g.children.slice()) if (!wh.includes(o)) ch.add(o); g.add(ch); g.userData.ch = ch;
+  return suspInit(g, ch, wh.map(w => ({ h: w, m: null, r: g.userData.r, y: w.position.y, al: -w.position.z, ri: 0 })), '-z', kind);
 }
 function vehUpdate(dt) {
-  if (dt < 1e-4) return; const L = rigLv(), cam = camera.position, far = L === 2 ? 130 : 85;
+  if (dt < 1e-4 || !camera) return; const L = rigLv(), SL = suspLv(), cam = camera.position, far = L === 2 ? 130 : 85; if (SL) suspLoads(dt);
+  const rk = state.riding && vehMeshes[state.riding], mu = milRiding() && milVis.units[state.mil.ride.id], mine = rk || (mu && mu.m);
   for (let i = RIG.veh.length - 1; i >= 0; i--) {
     const c = RIG.veh[i], g = c.root; if (!g.parent) { if ((c.lost = (c.lost || 0) + dt) > 120) RIG.veh.splice(i, 1); c.init = false; continue; } c.lost = 0;
     let vis = true; for (let p = g; p; p = p.parent) if (!p.visible) { vis = false; break; } if (!vis) { c.init = false; continue; }
-    g.updateWorldMatrix(true, false); const e = g.matrixWorld.elements, x = e[12], z = e[14]; if (Math.abs(x - cam.x) + Math.abs(z - cam.z) > far) { c.init = false; continue; }
-    const fx = c.f === 'x' ? e[0] : -e[8], fz = c.f === 'x' ? e[2] : -e[10], fl = Math.hypot(fx, fz) || 1, yaw = Math.atan2(-fz, fx); let ds = ((x - c.x) * fx + (z - c.z) * fz) / fl, dy = _wrap(yaw - c.yaw); if (!c.init || Math.abs(ds) > 4 || Math.abs(dy) > 1) { ds = 0; dy = 0; c.init = true; c.v = 0; c.a = 0; }
-    c.x = x; c.z = z; c.yaw = yaw; if (!L) continue;
-    const v = ds / dt, k = 1 - Math.exp(-10 * dt), pv = c.v; c.v += (v - c.v) * k; c.a += ((c.v - pv) / dt - c.a) * (1 - Math.exp(-8 * dt)); c.yr += (dy / dt - c.yr) * k;
-    if (Math.abs(ds) > 1e-5) for (const w of c.W) w.m.rotation.x = (w.m.rotation.x + ds / w.r * w.dir) % (Math.PI * 2);
-    const st = Math.abs(c.v) > 0.3 ? clamp(Math.atan(c.wb * c.yr / (Math.abs(c.v) < 1 ? Math.sign(c.v) : c.v)), -1, 1) * (c.moto ? 0.3 : 0.55) : 0; c.st += (st - c.st) * (1 - Math.exp(-9 * dt)); if (Math.abs(c.st - (c.st0 || 0)) > 0.002) { c.st0 = c.st; for (const w of c.W) if (w.front) w.h.rotation.y = w.base + c.st; }
-    if (!c.ch || c.moto) continue;
-    // زمبرك ومساعد: يرفع وشه وهو بيسرّع، وينزّله في الفرملة، ويميل في الدوران
-    const h = Math.min(dt, 0.04), tp = clamp(c.a * 0.008, -0.05, 0.035), tr = clamp(c.yr * c.v * 0.012, -0.055, 0.055); c.pv += ((tp - c.p) * 90 - c.pv * 11) * h; c.p += c.pv * h; c.rv += ((tr - c.r) * 80 - c.rv * 10) * h; c.r += c.rv * h;
-    const bm = Math.sin(c.x * 1.7 + c.z * 2.3) * 0.0035 * Math.min(1, Math.abs(c.v) / 8); if (Math.abs(c.p) + Math.abs(c.r) + Math.abs(bm) < 2e-4 && !c.on) continue; c.on = Math.abs(c.p) + Math.abs(c.r) > 2e-4;
-    if (c.f === 'x') c.ch.rotation.set(c.r, 0, c.p); else c.ch.rotation.set(c.p, 0, -c.r); c.ch.position.y = bm;
+    g.updateWorldMatrix(true, false); const e = g.matrixWorld.elements, x = e[12], z = e[14], D = Math.abs(x - cam.x) + Math.abs(z - cam.z); if (D > far) { c.init = false; continue; }
+    const fx = c.f === 'x' ? e[0] : -e[8], fz = c.f === 'x' ? e[2] : -e[10], fl = Math.hypot(fx, fz) || 1, yaw = Math.atan2(-fz, fx); let ds = ((x - c.x) * fx + (z - c.z) * fz) / fl, dy = _wrap(yaw - c.yaw); const go = Math.abs(x - c.x) + Math.abs(z - c.z) + Math.abs(dy) > 1e-5 || Math.abs(e[13] - c.ry) > 1e-4; if (!c.init || Math.abs(ds) > 4 || Math.abs(dy) > 1) { ds = 0; dy = 0; c.init = true; c.init2 = false; c.v = 0; c.a = 0; c.yr = 0; c.still = 0; }
+    c.x = x; c.z = z; c.ry = e[13]; c.yaw = yaw; if (!L) continue;
+    const v = ds / dt, k = 1 - Math.exp(-10 * dt), pv = c.v; c.v += (v - c.v) * k; c.a += ((c.v - pv) / dt - c.a) * (1 - Math.exp(-14 * dt)); c.yr += (dy / dt - c.yr) * k;
+    if (Math.abs(ds) > 1e-5) for (const w of c.W) if (w.m) w.m.rotation.x = (w.m.rotation.x + ds / w.r * w.dir) % (Math.PI * 2);
+    if (!(c.W[0].h && !c.W[0].m)) { const st = Math.abs(c.v) > 0.3 ? clamp(Math.atan(c.wb * c.yr / (Math.abs(c.v) < 1 ? Math.sign(c.v) : c.v)), -1, 1) * (c.moto ? 0.3 : 0.55) : 0; c.st += (st - c.st) * (1 - Math.exp(-9 * dt)); if (Math.abs(c.st - c.st0) > 0.002) { c.st0 = c.st; for (const w of c.W) if (w.front && w.m) w.h.rotation.y = w.base + c.st; } }
+    if (!SL) { suspFlat(c); continue; }
+    c.occ = g === mine ? 1 : 0;
+    // واقفة وهديت: مفيش حساب لحد ما حاجة تتغير
+    const qd = Math.abs(c.Y - c.qY) + Math.abs(c.p - c.qp) + Math.abs(c.r - c.qr); c.qY = c.Y; c.qp = c.p; c.qr = c.r;
+    if (go || !c.init2 || (Math.abs(c.Yv) + Math.abs(c.pv) + Math.abs(c.rv) > 7e-3 && !(qd < 3e-5)) || Math.abs(c.occ - c.oc) + Math.abs(c.load - c.ld) > 0.004 || Math.abs(c.a) > 0.02) c.still = 0; else c.still += dt;
+    if (c.still < 0.4) suspStep(c, dt, go, D, fx / fl, fz / fl);
+    const near = D < 22 && g !== rk; if (c.ax.length) suspAxles(c, near); if (c.S.coil) suspCoils(c, near);
   }
+}
+// عين السواق على الجسم نفسه: بتطلع وتنزل معاه، والراس بتعادل نص الميل
+function suspCam(root, eye, al) {
+  const c = root && root.userData.veh, L = suspLv(); if (!L || !c || !c.on || !c.init) return false; const p = state.player, fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+  if (L === 1) { camera.position.set(p.x + fx * al, c.cy + eye, p.z + fz * al); return true; }
+  const a = al - (eye - c.hc) * c.p, r = (eye - c.hc) * c.r; camera.position.set(p.x + fx * a - fz * r, c.Y + (al - c.cg) * c.p + eye, p.z + fz * a + fx * r); camera.rotation.x += c.p * 0.5; camera.rotation.z -= c.r * 0.5; return true;
 }
 // ================= ناس حقيقيين (في نسخة الأبلكيشن بس) =================
 // موديلات MakeHuman (CC0) بهيكل Mixamo وحركات متسجلة من ممثلين؛ الملفات في فولدر human جنب اللعبة.
@@ -2480,7 +2604,7 @@ function makeCar(color) {
   nightMats.push({ m: head, k: 1.5 }, { m: tail, k: 1 });
   part('head', head); part('tail', tail);
   const beam = addGlow(0, 0, 3.2, 0.6, 0xfff2c0); scene.remove(beam); beam.position.set(4.6, 0.04, 0); g.add(beam);
-  return vehRig(g, ch, bd, 'x');
+  return vehRig(g, ch, bd, 'x', 'car');
 }
 
 // ---------- السما والنور ----------
@@ -2719,7 +2843,7 @@ function movePlayer(dt) {
     const target = fwd > 0.1 ? maxV * Math.min(1, fwd) : fwd < -0.1 ? -2 : 0;
     rideV += clamp(target - rideV, -10 * dt, (fleet ? V.acc : state.riding === 'moto' || electric ? 6 : 4) * dt);
     p.yaw += turn * 1.8 * dt * clamp(0.35 + Math.abs(rideV) / maxV, 0, 1.2) * (rideV < 0 ? -1 : 1);
-    player.lean = fleet && V.cat !== 'moto' ? 0 : clamp(-turn * Math.abs(rideV) / maxV * 0.14, -0.16, 0.16);
+    player.lean = fleet && V.cat !== 'moto' ? 0 : lerp(player.lean || 0, clamp(-turn * Math.abs(rideV) / maxV * 0.14, -0.16, 0.16), Math.min(1, dt * 9));
     const [nx, nz, hit] = collide(p, p.x - Math.sin(p.yaw) * rideV * dt, p.z - Math.cos(p.yaw) * rideV * dt);
     if (hit) rideV *= 0.4;
     p.x = nx; p.z = nz;
@@ -2803,11 +2927,12 @@ function updateWorld(dt) {
 function updateCamera() {
   const p = state.player;
   const bob = player.moving && !state.riding ? Math.sin(player.phase * 2) * 0.045 : 0;
-  if (milRiding()) { const { U, u } = milRideDef(), dz = MIL_CAM[u.t] || 0; camera.position.set(p.x + Math.sin(p.yaw) * dz, state.mil.ride.alt + U.eye, p.z + Math.cos(p.yaw) * dz); camera.rotation.y = p.yaw; camera.rotation.x = player.pitch; camera.rotation.z = (player.lean || 0) * 0.6; return; }
+  if (milRiding()) { const { U, u } = milRideDef(), dz = MIL_CAM[u.t] || 0; camera.position.set(p.x + Math.sin(p.yaw) * dz, state.mil.ride.alt + U.eye, p.z + Math.cos(p.yaw) * dz); camera.rotation.y = p.yaw; camera.rotation.x = player.pitch; camera.rotation.z = (player.lean || 0) * 0.6; if (U.cat === 'ground' && milVis.units[u.id]) suspCam(milVis.units[u.id].m, U.eye, -dz); return; }
   const eye = state.riding ? vdef(state.riding).eye : 1.65;
   camera.position.set(p.x, eye + bob + (state.inside || p.x < STREET.x0 || p.x > STREET.x1 ? 0 : groundY(p.z)), p.z);
   camera.rotation.y = p.yaw; camera.rotation.x = player.pitch;
   camera.rotation.z = state.riding ? (player.lean || 0) * 0.6 : 0;
+  if (state.riding) suspCam(vehMeshes[state.riding], eye, 0);
 }
 
 // خريطة صغيرة
@@ -3213,7 +3338,7 @@ function forSalePanel(p) {
 // ---------- الإعدادات ----------
 const SETTINGS_KEY = 'life-street-settings-v1';
 const settings = Object.assign(
-  { quality: isTouch ? 'medium' : 'high', sens: 1, joySide: 'left', minimap: true, timeSpeed: 2, realPeople: 'mid', instancing: true, subdiv: isTouch ? 1 : 2, bevel: isTouch ? 1 : 2, rig: isTouch ? 1 : 2, pbr: isTouch ? 1 : 2, clearcoat: true, rt: isTouch ? 1 : 2 },
+  { quality: isTouch ? 'medium' : 'high', sens: 1, joySide: 'left', minimap: true, timeSpeed: 2, realPeople: 'mid', instancing: true, subdiv: isTouch ? 1 : 2, bevel: isTouch ? 1 : 2, rig: isTouch ? 1 : 2, susp: 2, pbr: isTouch ? 1 : 2, clearcoat: true, rt: isTouch ? 1 : 2 },
   (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch (e) { return {}; } })()
 );
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {} }
@@ -3236,7 +3361,7 @@ function applySettings() {
   ssRefresh(); bvRefresh(); pbrRefresh(); rigRefresh();
   rpKick();
 }
-const GAME_VER = 93;   // رقم النسخة: بيظهر في الإعدادات وبيقولك لما اللعبة تتحدّث
+const GAME_VER = 94;   // رقم النسخة: بيظهر في الإعدادات وبيقولك لما اللعبة تتحدّث
 function openSettings() {
   if (panelOpen()) return;
   openPanel('الإعدادات', `ظبط اللعبة على جهازك · النسخة ${GAME_VER}`, body => {
@@ -3249,7 +3374,8 @@ function openSettings() {
       <div class="setting"><b>تجميع الرسم (Instancing)</b><small>الحاجات المتكررة (الناس، الصناديق، الكراتين، الأعمدة، الشجر…) بتترسم مع بعض مرة واحدة بدل مئات المرات، فاللعبة تبقى أخف وأسرع والشكل هو هو. لو شفت حاجة غريبة في الرسم اقفله.${INST.on ? ` شغال دلوقتي: ${INST.stat.members} حاجة في ${INST.stat.groups} مجموعة.` : ''}</small>${seg('instancing', [['true', 'شغال'], ['false', 'مقفول']])}</div>
       <div class="setting"><b>تنعيم المجسمات (Subdivision Surface)</b><small>العربيات والموتوسيكلات والمعدات والدبابات والطيارات والشجر والعفش بيبقوا ملفوفين وناعمين بدل المكعبات. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('subdiv', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
       <div class="setting"><b>شطف الحروف (Bevel)</b><small>حروف المباني والرفوف والكراتين والمكاتب والأبواب مشطوفة شطفة صغيرة بتمسك النور بدل الحروف الحادة. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('bevel', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
-      <div class="setting"><b>الهيكل والمفاصل (Rig)</b><small>الناس ليهم هيكل عظمي: الرجل بتثبت على الأرض، والركب والكوع والضهر بيتنوا، والراس بتبصلك لما تقرّب. وعجل العربيات بيلف ويوجّه والجسم بيميل على التعليق. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('rig', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
+      <div class="setting"><b>الهيكل والمفاصل (Rig)</b><small>الناس ليهم هيكل عظمي: الرجل بتثبت على الأرض، والركب والكوع والضهر بيتنوا، والراس بتبصلك لما تقرّب. وعجل العربيات بيلف ويوجّه. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('rig', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
+      <div class="setting"><b>نظام التعليق (Suspension)</b><small>كل عجلة ليها زنبرك ومساعد لوحدها: بتطلع البردورة وتنزل مع الأرض، والعربية بتنزل وشها في الفرملة وتميل في اللفة وتهبط بالحمولة، وكل موديل ليه تعليق مختلف. لو الهزة وانت سايق بتدوّخك اختار «كاميرا ثابتة». محتاج «الهيكل والمفاصل» شغال.</small>${seg('susp', [[2, 'واقعي'], [1, 'كاميرا ثابتة'], [0, 'مقفول']])}</div>
       <div class="setting"><b>خامات واقعية (PBR)</b><small>الدهان والإزاز والمعدن والرخام بيلمعوا ويعكسوا السما واللمبات، والخشب والمحارة والأسفلت ليهم ملمس. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('pbr', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
       <div class="setting"><b>ورنيش الدهان (Clear Coat)</b><small>طبقة ورنيش شفافة فوق دهان العربيات والخشب المدهون، بتعكس السما وعواميد النور بالليل. بتشتغل لما «خامات واقعية» تكون شغالة.</small>${seg('clearcoat', [['true', 'شغال'], ['false', 'مقفول']])}</div>
       ${rtSupported() ? `<div class="setting"><b>تتبّع الأشعة (Ray Tracing)</b><small>الإزاز والعربيات والبلاط اللامع بيعكسوا اللي حواليهم بجد: المباني والعربيات والناس وانت كمان. دي أتقل حاجة على الموبايل: لو قطّع اختار «مقفول». بتشتغل لما «خامات واقعية» تكون شغالة.</small>${seg('rt', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>` : ''}
@@ -3721,12 +3847,12 @@ function setBikeMotor(g, on) {
     const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.14, 12), M('#2b2b2b')); hub.rotation.z = Math.PI / 2; hub.position.set(0, 0.365, 0.55);
     const bat = boxMesh(0.12, 0.14, 0.34, M('#1a1a1a')); bat.position.set(0, 0.62, -0.12); bat.rotation.x = 0.35;
     const led = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.03), new THREE.MeshBasicMaterial({ color: '#5cc27a' })); led.position.set(0.065, 0.66, -0.2);
-    m.add(hub, bat, led); g.add(m); g.userData.motor = m;
+    m.add(hub, bat, led); (g.userData.ch || g).add(m); g.userData.motor = m;
   }
   if (g.userData.motor) g.userData.motor.visible = !!on;
 }
 function setBikeBox(g, on) {
-  if (on && !g.userData.box) { const c = makeCrate(); c.position.set(0, 1.0, .56); g.add(c); g.userData.box = c; }
+  if (on && !g.userData.box) { const c = makeCrate(); c.position.set(0, 1.0, .56); (g.userData.ch || g).add(c); g.userData.box = c; }
   if (g.userData.box) g.userData.box.visible = !!on;
 }
 function makeMoto() {
@@ -3772,7 +3898,7 @@ function buildSeller() {
 function syncVehicles() {
   for (const k of Object.keys(VEHICLES)) {
     const v = state.vehicles[k];
-    if (v && !vehMeshes[k]) { vehMeshes[k] = k === 'bike' ? makeBike(state.box) : makeMoto(); scene.add(vehMeshes[k]); }
+    if (v && !vehMeshes[k]) { vehMeshes[k] = k === 'bike' ? makeBike(state.box) : makeMoto(); vehWrap(vehMeshes[k], k); scene.add(vehMeshes[k]); }
     if (vehMeshes[k]) vehMeshes[k].visible = !!v;
   }
   if (vehMeshes.bike) { setBikeBox(vehMeshes.bike, state.box); setBikeMotor(vehMeshes.bike, !!state.motor); }
@@ -3917,7 +4043,7 @@ function makeTruck(lines = [['توريدات', 150, .36, '#c0392b'], ['مشرو�
   const head = new THREE.MeshLambertMaterial({ color: '#eeeeee', emissive: 0xfff6c8, emissiveIntensity: 0 });
   nightMats.push({ m: head, k: 1.5 });
   part(ssMesh(ssKeep('truckhead', lv => lv ? partsGeo([ssEll(0.06, 0.11, 0.2, 3.51, 0.85, 0.82, '#fff', lv), ssEll(0.06, 0.11, 0.2, 3.51, 0.85, -0.82, '#fff', lv)]) : partsGeo([pB(0.06, 0.25, 0.4, 3.52, 0.9, 0.8, '#fff'), pB(0.06, 0.25, 0.4, 3.52, 0.9, -0.8, '#fff')])), head), 0, 0, 0);
-  return vehRig(g, ch, bd, 'x');
+  return vehRig(g, ch, bd, 'x', 'truck');
 }
 function buildDelivery() {
   truckMesh = makeTruck(); truckMesh.visible = false; scene.add(truckMesh);
@@ -8208,9 +8334,9 @@ function cnChimney(x, z, h) {
   for (let i = 0; i < 4; i++) { const s = new THREE.Sprite(smat); s.scale.setScalar(3); s.userData = { x: CX + x, z: CZ + z, y0: h, k: i / 4 }; cnVis.group.add(s); cnVis.smoke.push(s); }
 }
 // عربية خفيفة: رسمة واحدة
-const vehOne = (geo, f) => { const g = new THREE.Group(), m = ssMesh(geo, fleetMat()); m.castShadow = true; g.add(m); return vehRig(g, m, m, f); };
-function cnCar(color) { return vehOne(carBody(color, 'all'), 'x'); }
-function cnTruck(color = pick(['#c0392b', '#1f5fa8', '#16a085', '#f4b81c'])) { return vehOne(truckBody('#e8e8e4', color), 'x'); }
+const vehOne = (geo, f, kind, pads) => { const g = new THREE.Group(), m = ssMesh(geo, fleetMat()); m.castShadow = true; g.add(m); return vehRig(g, m, m, f, kind, pads); };
+function cnCar(color) { return vehOne(carBody(color, 'all'), 'x', 'car'); }
+function cnTruck(color = pick(['#c0392b', '#1f5fa8', '#16a085', '#f4b81c'])) { return vehOne(truckBody('#e8e8e4', color), 'x', 'truck'); }
 function buildPort() {
   // الرصيف والمية
   cA(boxMesh(340, 0.6, 24, M('#8f8a80')), 160, 0.3, 186, false);
@@ -8928,9 +9054,10 @@ const FLEET_BODY = {
   trike: c => { const P = []; P.push(pB(0.4, 0.45, 1.2, 0, 0.7, -0.2, c)); P.push(pB(0.75, 0.05, 0.05, 0, 1.15, -0.75, '#222')); P.push(pB(1.3, 0.12, 1.6, 0, 0.75, 1.3, c)); for (const s of [-1, 1]) P.push(pB(0.06, 0.45, 1.6, s * 0.62, 1.0, 1.3, c)); P.push(pB(1.3, 0.45, 0.06, 0, 1.0, 2.1, c)); P.push(pC(0.3, 0.12, 0, 0.3, -0.9, TIRE)); wheels(P, 1.3, 0.3, [1.4], 0.3, 0.14); return P; },
 };
 const fleetDimsCache = {};
+const VEH_PADS = { roller: [[1.6, -0.85, 0.75], [1.6, 0.85, 0.75]], excav: [[1.1, -1.25, 0.45], [1.1, 1.25, 0.45], [-2.3, -1.25, 0.45], [-2.3, 1.25, 0.45]] };   // [قدام، يمين، نصف القطر]
 function makeFleetMesh(model, color, live) {   // live: عربيتك انت (عجلها بيلف). المعروض في المعرض قطعة واحدة
   const c = color || FLEET[model].color, mk = lv => ssBuild(lv, () => partsGeo((lv && FLEET_SS[model] || FLEET_BODY[model])(c)));
-  if (live) { const g = vehOne(ssKeep('fleetW' + model + c, lv => vehBody(() => mk(lv))), '-z'); g.userData.wheels = []; g.userData.r = 0.3; return g; }
+  if (live) { const g = vehOne(ssKeep('fleetW' + model + c, lv => vehBody(() => mk(lv))), '-z', model, VEH_PADS[model]); g.userData.wheels = []; g.userData.r = 0.3; return g; }
   const m = ssMesh(ssKeep('fleet' + model + c, mk), fleetMat()); m.castShadow = true;
   m.userData = { wheels: [], r: 0.3 };
   return m;
@@ -13058,8 +13185,15 @@ const MIL_BODY = {
   cargo: () => { const P = [pC(1.9, 22, 0, 3.6, 0, '#7f8c7a', 'z', 14), pB(30, 0.3, 4.2, 0, 4.9, -1, '#768270'), pB(10, 0.25, 2.6, 0, 5.4, 10, '#768270'), pB(0.3, 5.0, 3.4, 0, 7.4, 9.8, '#768270'), pB(2.2, 1.0, 1.6, 0, 4.6, -10.6, GLASS)]; for (const s of [-1, 1]) for (const x of [5.5, 10]) P.push(pC(0.7, 2.8, s * x, 4.2, -1.2, '#4a5446', 'z')); for (const [x, z] of [[-2, 1], [2, 1], [0, -8]]) P.push(pC(0.5, 0.4, x, 0.5, z, TIRE)); return P; },
 };
 const milVis = { base: null, fac: [], units: {}, troops: [], built: false, key: '', parade: 0, rotors: [] };
+const MIL_TRK = { tank_old: [6.6, 3.4], tank: [7.8, 3.8], spg: [7.2, 3.5], aa: [7.2, 3.3] };   // [طول، عرض] الجنزير
+function milTracked(t) {
+  const isT = q => q.trk || q.c === '#22281a' || q.c === '#2a2a22', part = want => ssMesh(ssKeep('mil' + t + (want ? '/t' : '/b'), lv => ssBuild(lv, () => partsGeo((lv && MIL_SS[t] || MIL_BODY[t])().filter(q => !!isT(q) === want)))), fleetMat());
+  const g = new THREE.Group(), b = part(false), tr = part(true), [L, W] = MIL_TRK[t], pads = []; b.castShadow = tr.castShadow = true; g.add(b, tr);
+  for (const a of [0.36, 0, -0.36]) for (const s of [-1, 1]) pads.push([a * L, s * (W / 2 - 0.31), 0.45]);
+  vehRig(g, b, b, '-z', 'tank', pads); g.userData.veh.tr = tr; g.userData.veh.hc = 0.55; return g;
+}
 function milUnitMesh(t) {
-  const mk = lv => ssBuild(lv, () => partsGeo((lv && MIL_SS[t] || MIL_BODY[t])())); if (t === 'jeep' || t === 'apc' || t === 'mlrs') return vehOne(ssKeep('milW' + t, lv => vehBody(() => mk(lv))), '-z');
+  const mk = lv => ssBuild(lv, () => partsGeo((lv && MIL_SS[t] || MIL_BODY[t])())); if (t === 'jeep' || t === 'apc' || t === 'mlrs') return vehOne(ssKeep('milW' + t, lv => vehBody(() => mk(lv))), '-z', t); if (MIL_TRK[t]) return milTracked(t);
   const m = ssMesh(ssKeep('mil' + t, mk), fleetMat()); m.castShadow = true;
   if (MIL_UNITS[t].cat === 'heli') { const rot = new THREE.Mesh(new THREE.BoxGeometry(12, 0.06, 0.4), M('#1b1b1b')), rot2 = rot.clone(); rot2.rotation.y = Math.PI / 2; const g = new THREE.Group(); g.add(rot, rot2); g.position.set(0, t === 'theli' ? 3.5 : 3.1, 0); m.add(g); m.userData.rotor = g; }
   return m;
@@ -14845,9 +14979,9 @@ function ssTrack(P, W, L, h, y, zc, wd, c, rim) {
   for (const s of [-1, 1]) {
     const x = s * (W / 2 - wd / 2), hl = L / 2;
     const m = ssGrid([-wd / 2, -wd / 2 + 0.06, wd / 2 - 0.06, wd / 2], [-h / 2, -h * 0.2, h * 0.2, h / 2], [-hl, -hl + h * 0.35, -hl + h * 0.9, 0, hl - h * 0.9, hl - h * 0.35, hl], (a, b, k) => { const e = Math.max(0, Math.abs(k) - (hl - h * 0.9)) / (h * 0.9), t = e > 0.95 ? 0.5 : e > 0.5 ? 0.84 : 1; return [x + a, y + (b < 0 ? b * t + e * h * 0.12 : b * t), zc + k]; });
-    P.push({ g: ssGeo(m, [c], SSL), c: null });
+    P.push({ g: ssGeo(m, [c], SSL), c: null, trk: 1 });
     const n = Math.round(L / 1.15), r = h * 0.36;
-    for (let i = 0; i < n; i++) { const g = ssPartC(r, 0.06, 0, 0, 0, rim, 'x', 14).g; g.translate(x + s * (wd / 2 + 0.005), y - h * 0.08, zc - hl + h * 0.75 + i * (L - h * 1.5) / (n - 1)); P.push({ g, c: rim }); }
+    for (let i = 0; i < n; i++) { const g = ssPartC(r, 0.06, 0, 0, 0, rim, 'x', 14).g; g.translate(x + s * (wd / 2 + 0.005), y - h * 0.08, zc - hl + h * 0.75 + i * (L - h * 1.5) / (n - 1)); P.push({ g, c: rim, trk: 1 }); }
   }
 }
 // بدن مدرع: الوش مايل من فوق وتحت (nose = قد إيه بيرجع)
@@ -15315,7 +15449,7 @@ function frame(t) {
   } else player.moving = false;
   updateWorld(dt);
   updateSky();
-  updateCamera(); pbrTick();
+  vehUpdate(dt); updateCamera(); pbrTick();   // العربيات قبل الكاميرا: عين السواق على التعليق
   rigUpdate(dt); rpUpdate(dt);
   if (!(LLM.busy && panelOpen())) {
     scene.updateMatrixWorld(); instTick(); rtTick();   // التجميع بيقرا المصفوفات اللي لسه متحسبة، والرسم مش هيحسبها تاني
