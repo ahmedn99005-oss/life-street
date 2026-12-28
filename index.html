@@ -1714,52 +1714,47 @@ function personGeos() {
 const darker = (c, k) => { const col = new THREE.Color(c); col.multiplyScalar(k); return '#' + col.getHexString(); };
 // بيجمّع أجزاء كل حتة من الجسم في رسمة واحدة (عشان الموبايل)
 function partList() {
-  const L = [];
+  const L = []; L.log = [];   // log: عشان الجلد المتصل يتبني بنفس القطع بعدين
   L.add = (geo, c, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) => {
-    const g = geo.clone(); if (sx !== 1 || sy !== 1 || sz !== 1) g.scale(sx, sy, sz); if (rx) g.rotateX(rx); if (ry) g.rotateY(ry); if (rz) g.rotateZ(rz); g.translate(x, y, z); L.push({ g, c }); return L;
+    L.log.push([geo, c, x, y, z, sx, sy, sz, rx, ry, rz]); const g = geo.clone(); if (sx !== 1 || sy !== 1 || sz !== 1) g.scale(sx, sy, sz); if (rx) g.rotateX(rx); if (ry) g.rotateY(ry); if (rz) g.rotateZ(rz); g.translate(x, y, z); L.push({ g, c }); return L;
   };
   return L;
 }
+const partAgain = (log, w = {}) => () => { const L = partList(); log.forEach((q, i) => { L.add(...q); L[i].w = w[i]; }); return L; };
 function makePerson(o) {
   const G = personGeos(), g = new THREE.Group(), body = new THREE.Group(); g.add(body);
   const fem = o.fem ?? !!o.scarf, hijab = !!o.scarf, dress = fem && (o.dress ?? (hijab ? Math.random() < 0.55 : Math.random() < 0.35));
   const skin = o.skin, shirt = o.shirt, pants = o.pants || '#2c3e50', shoe = o.shoe || pick(['#1b1b1b', '#3b2a1c', '#5a4632', '#ececec']), hair = o.hair || '#2b1b10';
   const jacket = !fem && (o.jacket ?? Math.random() < 0.18), shortSleeve = !fem && !jacket && Math.random() < 0.4;
   const mesh = (parts, parent, x = 0, y = 0, z = 0) => { const m = mergeGeos(parts, 'man'); m.position.set(x, y, z); parent.add(m); return m; };
-  // الرجلين: ورك ← ركبة ← رجل وجزمة
+  // الهيكل: حوض ← ضهر ← صدر ← رقبة ← راس، والدراعات والرجلين (شوف قسم Rig)
+  const shW = fem ? 0.18 : 0.205, rig = rigMake(g, body, shW, { fem, isDress: dress }), B = rig.b, desc = rig.desc;
+  const onBone = (n, parts, x = 0, y = 0, z = 0) => { const m = mesh(parts, B[n], x, y, z); rig.parts.push(m); return m; };
+  // الرجلين: ورك ← ركبة ← كاحل وجزمة
   const legC = dress ? darker(shirt, 0.75) : pants;
-  const leg = x => {
-    const Lg = new THREE.Group(); Lg.position.set(x, 0.92, 0); body.add(Lg);
-    const th = mesh(partList().add(G.thigh, legC), Lg);
-    const K = new THREE.Group(); K.position.set(0, -0.45, 0); Lg.add(K);
-    mesh(partList().add(G.shin, legC).add(G.shoe, shoe, 0, -0.43, 0.045, 1, 0.75, 2.1).add(G.sole, darker(shoe, 0.6), 0, -0.455, 0.045), K);
-    th.onBeforeRender = () => { K.rotation.x = Math.max(0, Lg.rotation.x) * 1.4 + 0.04; };   // الركبة بتتني والرجل ورا
-    return Lg;
-  };
-  const lL = leg(-0.095), lR = leg(0.095);
+  for (const i of [0, 1]) {
+    onBone('thigh' + i, partList().add(G.thigh, legC)); onBone('shin' + i, partList().add(G.shin, legC));
+    const sh = partList().add(G.shoe, shoe, 0, -0.02, 0.045, 1, 0.75, 2.1).add(G.sole, darker(shoe, 0.6), 0, -0.045, 0.045); onBone('foot' + i, sh);
+    desc.push({ k: 'leg', s: i ? 1 : -1, c: legC }, { k: 'shoe', s: i ? 1 : -1, mk: partAgain(sh.log) });
+  }
   // الجذع
   const T = partList();
   T.add(fem ? G.pelvisF : G.pelvis, dress ? shirt : pants, 0, 0.84, 0, 1, 1, 0.72);
   T.add(fem ? G.torsoF : G.torso, jacket ? o.jacketC || '#2c3a47' : shirt, 0, 1.0, 0, 1, 1, 0.62);
   if (!fem && !dress) T.add(G.belt, '#2b1d14', 0, 1.0, 0, 1, 1, 0.66);
-  if (dress) T.add(G.skirt, shirt, 0, 1.02, 0, 1, 1, 0.78);
-  const shW = fem ? 0.18 : 0.205;
-  for (const s of [-1, 1]) T.add(G.shoulder, jacket ? o.jacketC || '#2c3a47' : shirt, s * shW, 1.42, 0, 1, 0.85, 0.95);
+  const tw = { 0: 'pel' }; if (dress) { tw[T.length] = 'skirt'; T.add(G.skirt, shirt, 0, 1.02, 0, 1, 1, 0.78); }
+  for (const s of [-1, 1]) tw[T.length] = s < 0 ? 'sh0' : 'sh1', T.add(G.shoulder, jacket ? o.jacketC || '#2c3a47' : shirt, s * shW, 1.42, 0, 1, 0.85, 0.95);
   T.add(G.neck, skin, 0, 1.53, 0.005);
   if (jacket) { T.add(G.collar, '#f4f4f2', 0, 1.5, 0.012, 1.25, 1, 1, Math.PI / 2); for (const s of [-1, 1]) T.add(G.lapel, darker(o.jacketC || '#2c3a47', 0.8), s * 0.05, 1.34, 0.105, 1, 1, 1, 0, 0, s * 0.25); T.add(G.tie, pick(['#8e1b1b', '#1f3a5f', '#2c3e50']), 0, 1.36, 0.112); }
   else if (!fem) { if (Math.random() < 0.5) T.add(G.collar, darker(shirt, 1.15), 0, 1.5, 0.012, 1.25, 1, 1, Math.PI / 2); for (let k = 0; k < 4; k++) T.add(G.btn, darker(shirt, 0.7), 0, 1.42 - k * 0.09, 0.114 - k * 0.002); }
-  mesh(T, body);
+  onBone('spine', T, 0, -1.02, 0); desc.push({ k: 'torso', s: 0, mk: partAgain(T.log, tw) });
   // الدراعات: كتف ← كوع ← إيد
-  const sleeveC = jacket ? o.jacketC || '#2c3a47' : shirt;
-  const arm = s => {
-    const A = new THREE.Group(); A.position.set(s * (shW + 0.02), 1.43, 0); A.rotation.z = s * 0.05; body.add(A);
-    const up = mesh(partList().add(G.upper, sleeveC), A);
-    const E = new THREE.Group(); E.position.set(0, -0.3, 0); A.add(E);
-    mesh(partList().add(G.fore, shortSleeve ? skin : sleeveC).add(G.hand, skin, 0, -0.29, 0.005, 0.85, 1.6, 0.6).add(G.thumb, skin, s * -0.03, -0.27, 0.025, 1, 1.6, 1), E);
-    up.onBeforeRender = () => { E.rotation.x = -0.18 - Math.max(0, -A.rotation.x) * 0.6; };   // الكوع بيتني لقدام
-    return A;
-  };
-  const aL = arm(-1), aR = arm(1);
+  const sleeveC = jacket ? o.jacketC || '#2c3a47' : shirt, foreC = shortSleeve ? skin : sleeveC;
+  for (const i of [0, 1]) {
+    const s = i ? 1 : -1; onBone('arm' + i, partList().add(G.upper, sleeveC));
+    onBone('fore' + i, partList().add(G.fore, foreC).add(G.hand, skin, 0, -0.29, 0.005, 0.85, 1.6, 0.6).add(G.thumb, skin, s * -0.03, -0.27, 0.025, 1, 1.6, 1));
+    desc.push({ k: 'arm', s, c: sleeveC, c2: foreC, skin });
+  }
   // الراس والوش
   const H = partList(), lipC = fem ? '#b5525a' : darker(skin, 0.82);
   H.add(G.skull, skin, 0, 0.13, 0, 0.9, 1.08, 1.0).add(G.jaw, skin, 0, 0.07, 0.02, fem ? 0.78 : 0.86, 0.75, 0.9);
@@ -1785,14 +1780,374 @@ function makePerson(o) {
     if (style === 'beard' || style === 'mustache') H.add(G.brow, hair, 0, 0.083, 0.094, 1.3, 1.3, 1);
     if (style === 'cap') { const cc = pick(['#c0392b', '#1f3a5f', '#222', '#f4f4f2']); H.add(G.hairCap, cc, 0, 0.165, 0, 1.03, 0.92, 1.05).add(new THREE.BoxGeometry(0.2, 0.014, 0.11), cc, 0, 0.175, 0.13); }
   }
-  const head = mesh(H, body, 0, 1.56, 0);
+  onBone('head', H); const head = B.head; desc.push({ k: 'head', s: 0, mk: partAgain(H.log) });
   // طول وجسم مختلف لكل واحد (والعيال أقصر وراسهم أكبر نسبيًا)
   const hs = o.height ?? (fem ? rand(0.9, 1.0) : rand(0.94, 1.07)), ws = o.width ?? rand(0.92, 1.1);
   body.scale.set(ws, hs, ws);
-  if (o.kid) { const k = o.kid; body.scale.set(k * 0.95, k, k * 0.95); head.scale.setScalar(1 + (1 - k) * 0.6); head.position.y = 1.56 - (1 - k) * 0.05; }
-  g.userData = { lL, lR, aL, aR, head };
+  if (o.kid) { const k = o.kid; body.scale.set(k * 0.95, k, k * 0.95); head.scale.setScalar(1 + (1 - k) * 0.6); head.position.y = 0.06 - (1 - k) * 0.05; rig.kid = k; }
+  rig.parts.forEach(m => { m.__rigp = true; }); body.__rigb = true; rigFlat(rig);
+  g.userData = { lL: rig.c[0], lR: rig.c[1], aL: rig.c[2], aR: rig.c[3], head, rig };
   if (!o.noReal) rpRegister(g, { fem, hijab, dress, shirt, pants, scarfC: o.scarfC, hair, kid: o.kid || 0, hs, old: !fem && hair === '#888' }, false);
   return g;
+}
+// ================= Rig: هيكل عظمي ومفاصل للناس، وعجل وتعليق للعربيات =================
+// الكود القديم بيلف «مقابض» (lL / lR / aL / aR) بس. الهيكل هنا بياخد المقابض دي كنيّة، ويحرّك 21 عضمة:
+// الرجل بتثبت على الأرض مكان ما نزلت (IK) والحوض والضهر والكتف والراس بيكمّلوا الحركة.
+const RIG = { list: [], act: [], veh: [], t: 0, scan: 0, n: 0, sk: 0, mat: null, sd: 7 };
+const RIG_LV = { 1: { near: 14, skin: 5, full: 24, far: 60 }, 2: { near: 28, skin: 14, full: 45, far: 95 } };
+const rigLv = () => { const v = settings.rig; return v === 0 || v === 1 || v === 2 ? v : isTouch ? 1 : 2; };
+const RIG_B = ['hips', 'spine', 'chest', 'neck', 'head', 'arm0', 'fore0', 'hand0', 'fing0', 'arm1', 'fore1', 'hand1', 'fing1', 'thigh0', 'shin0', 'foot0', 'toe0', 'thigh1', 'shin1', 'foot1', 'toe1'];
+const RGL = { hip: 0.92, L1: 0.45, L2: 0.41, ank: 0.0575, A1: 0.3, A2: 0.26 };   // أطوال العضم
+const _sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const _wrap = a => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
+let _rg = null;
+function rigTmp() {
+  if (_rg) return _rg; const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
+  return (_rg = { qh: Q(), qs: Q(), qc: Q(), qt: Q(), q1: Q(), q2: Q(), q3: Q(), q4: Q(), q5: Q(), q6: Q(), iq: Q(), e: new THREE.Euler(), m: new THREE.Matrix4(), H: V(), A: V(), P: V(), S: V(), u: V(), p: V(), X: V(), Y: V(), Z: V(), k: V(), v1: V(), v2: V(), v3: V(), v4: V(), v5: V(), v6: V(), up: new THREE.Vector3(0, 1, 0), one: V() });
+}
+// مفصلين (فخد+ساق أو عضد+ساعد): من A يوصل للهدف T والركبة/الكوع ناحية pole. sg = 1 ركبة لقدام، -1 كوع لورا. بيرجّع زاوية التنية
+function rigIK(H, T, pole, L1, L2, sg, q) {
+  const R = _rg, u = R.u.subVectors(T, H), d = Math.min(Math.max(u.length(), Math.abs(L1 - L2) + 0.02), L1 + L2 - 0.002); u.normalize();
+  const p = R.p.copy(pole).addScaledVector(u, -pole.dot(u)); if (p.lengthSq() < 1e-6) p.set(0, 0, sg); p.normalize();
+  const c1 = Math.min(1, Math.max(-1, (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d))), s1 = Math.sqrt(1 - c1 * c1), bend = Math.PI - Math.acos(Math.min(1, Math.max(-1, (L1 * L1 + L2 * L2 - d * d) / (2 * L1 * L2))));
+  R.Y.copy(u).multiplyScalar(-c1).addScaledVector(p, -s1); R.Z.copy(p).multiplyScalar(c1).addScaledVector(u, -s1).multiplyScalar(sg); R.X.crossVectors(R.Y, R.Z);
+  q.setFromRotationMatrix(R.m.makeBasis(R.X, R.Y, R.Z)); return bend * sg;
+}
+// ---------- هيكل الشخص الخفيف ----------
+function rigMake(g, body, shW, o) {
+  const b = {}, G = (n, p, x, y, z) => { const k = b[n] = new THREE.Group(); k.position.set(x, y, z); p.add(k); return k; };
+  G('hips', body, 0, RGL.hip, 0); G('spine', b.hips, 0, 0.1, 0); G('chest', b.spine, 0, 0.22, 0); G('neck', b.chest, 0, 0.26, 0); G('head', b.neck, 0, 0.06, 0);
+  for (const i of [0, 1]) { const s = i ? 1 : -1; G('arm' + i, b.chest, s * (shW + 0.02), 0.19, 0); G('fore' + i, b['arm' + i], 0, -RGL.A1, 0); G('hand' + i, b['fore' + i], 0, -RGL.A2, 0); G('fing' + i, b['hand' + i], 0, -0.085, 0);
+    G('thigh' + i, b.hips, s * 0.095, 0, 0); G('shin' + i, b['thigh' + i], 0, -RGL.L1, 0); G('foot' + i, b['shin' + i], 0, -RGL.L2, 0); G('toe' + i, b['foot' + i], 0, -0.03, 0.1); }
+  // المقابض: مش في المشهد، الكود التاني بيلفّها. وأي حاجة تتعلّق في الدراع بتروح لكف الإيد
+  const h = z => { const c = new THREE.Object3D(); c.rotation.z = z; return c; }, c = [h(0), h(0), h(-0.05), h(0.05)];
+  for (const i of [0, 1]) c[2 + i].add = function (...L) { for (const m of L) { m.position.y += RGL.A1 + RGL.A2; b['hand' + i].add(m); } return this; };
+  const foot = () => ({ x: 0, z: 0, y: 0, yaw: 0, sw: false, u: 0, fx: 0, fz: 0, fy: 0, fg: 0, pitch: 0, lift: 0 });
+  const r = { g, body, b, c, shW, seed: (RIG.sd = RIG.sd * 16807 % 2147483647) % 1000 / 10, desc: [], parts: [], F: [foot(), foot()], init: false, px: 0, py: 0, pz: 0, yaw: 0, vx: 0, vz: 0, v: 0, ph: 0, mv: false, w: 0, hy: RGL.hip, sy: 0, arx: [0, 0], arz: [-0.05, 0.05], el: [0.18, 0.18], cw: 0, up: [0, 0], hp: [new THREE.Vector3(), new THREE.Vector3()], ly: 0, lp: 0, lw: 0, act: null, d: 99, vis: false, acc: 0, skin: null, lost: 0, auto: false, ma: 0, pcx: 0, fk: false, ft: 0, lag: 0, y0: 0, still: 0, noSkin: !!o.noSkin, fem: !!(o.fem ?? o.scarf), dress: !!o.isDress, dist: 0 };
+  RIG.list.push(r); return r;
+}
+// الوقفة القديمة بالظبط (لما الـ Rig مقفول، أو للبعيد قوي)
+function rigFlat(r) {
+  const b = r.b, c = r.c; b.hips.position.set(0, RGL.hip, 0); r.lag = 0; r.body.rotation.y = 0;
+  for (const n of ['hips', 'spine', 'chest', 'neck', 'head']) b[n].quaternion.set(0, 0, 0, 1);
+  const au = r.auto && r.v > 0.1 ? Math.sin(r.dist * 5) * 0.5 : 0;
+  for (const i of [0, 1]) {
+    const x = c[i].rotation.x + (i ? -au : au), a = c[2 + i].rotation, ax = a.x + (i ? au : -au) * 0.6;
+    b['thigh' + i].rotation.set(x, 0, 0); b['shin' + i].rotation.set(Math.max(0, x) * 1.4 + 0.04, 0, 0); b['foot' + i].rotation.set(0, 0, 0); b['toe' + i].rotation.set(0, 0, 0);
+    b['arm' + i].rotation.set(ax, 0, a.z); b['fore' + i].rotation.set(-0.18 - Math.max(0, -ax) * 0.6, 0, 0); b['hand' + i].rotation.set(0, 0, 0); b['fing' + i].rotation.set(0, 0, 0); r.up[i] = Math.abs(ax) > 0.55 || Math.abs(a.z - (i ? 0.05 : -0.05)) > 0.12 ? 1 : 0;
+    if (r.up[i]) { const s = i ? 1 : -1, R = rigTmp(); R.q1.setFromEuler(R.e.set(ax, 0, a.z)); r.hp[i].set(s * (r.shW + 0.02), RGL.hip + 0.51, 0).add(R.v1.set(0, -RGL.A1, 0).applyQuaternion(R.q1)); R.q1.multiply(b['fore' + i].quaternion); r.hp[i].add(R.v1.set(0, -RGL.A2, 0).applyQuaternion(R.q1)); }
+  }
+}
+// السرعة والاتجاه من الحركة الفعلية في العالم
+function rigMotion(r, dt) {
+  r.g.updateWorldMatrix(true, false); const e = r.g.matrixWorld.elements, x = e[12], y = e[13], z = e[14], yaw = Math.atan2(e[8], e[10]);
+  let dx = x - r.px, dz = z - r.pz, ds = Math.hypot(dx, dz), jump = !r.init || ds > 0.9 + dt * 6 || Math.abs(y - r.py) > 1.2;
+  if (jump) { dx = dz = ds = 0; r.vx = r.vz = r.v = 0; }
+  r.still = ds < 4e-4 ? r.still + dt : 0; const k = Math.min(1, dt * (r.still > 0.05 ? 30 : 9)); if (dt > 1e-4) { r.vx += (dx / dt - r.vx) * k; r.vz += (dz / dt - r.vz) * k; } r.v = Math.hypot(r.vx, r.vz); r.dist += ds;
+  // اللفة المفاجئة: الكود بيلفّ الشخص مرة واحدة، والجسم بيلحقها في ربع ثانية
+  if (jump || r.g === RT.me) r.lag = 0; else { r.lag = _wrap(r.lag + yaw - r.y0); r.lag *= Math.exp(-(r.cw > 0.05 ? 26 : 9) * dt); if (Math.abs(r.lag) < 1e-3) r.lag = 0; } r.y0 = yaw; r.body.rotation.y = -r.lag;
+  r.px = x; r.py = y; r.pz = z; r.yaw = yaw - r.lag; r.ds = ds;
+  if (jump) { r.init = true; r.sy = y; r.mv = false; r.w = 0; r.F.forEach((f, i) => { rigHome(r, i, f); f.y = y; f.sw = false; f.pitch = f.lift = 0; }); }
+}
+function rigHome(r, i, o, w = 0.1) { const s = (i ? 1 : -1) * w * r.body.scale.x, f = (i ? 0.02 : -0.02) * r.body.scale.x, c = Math.cos(r.yaw), n = Math.sin(r.yaw); o.x = r.px + s * c + f * n; o.z = r.pz - s * n + f * c; o.yaw = r.yaw; return o; }
+const _rh = { x: 0, z: 0, yaw: 0 };
+function rigPose(r, dt) {
+  const R = rigTmp(), b = r.b, c = r.c, F = r.F, sx = r.body.scale.x, sy = r.body.scale.y, lp = k => 1 - Math.exp(-k * dt); rigMotion(r, dt);
+  // بيمشي في مكانه (المقابض بتتحرك وهو ثابت): ناخدها زي ما هي. لو المقابض واقفة يبقى واقف عادي
+  const v = r.v, run = _sm(2.2, 3.4, v), lx = c[0].rotation.x; r.ma = Math.abs(lx - r.pcx) > 1e-4 ? 0.3 : Math.max(0, r.ma - dt); r.pcx = lx;
+  r.ft = v < 0.12 && r.ma > 0 ? r.ft + dt : 0; const legFK = r.ft > 0.25, fkw = _sm(0.25, 0.55, r.ft);
+  if (r.fk && !legFK) for (const i of [0, 1]) { const f = F[i], e = b['foot' + i].matrixWorld.elements; f.sw = true; f.u = 0; f.fx = f.x = e[12]; f.fz = f.z = e[14]; f.fg = f.y = Math.max(r.py, e[13] - RGL.ank * sy); f.fy = f.yaw; }
+  r.fk = legFK;
+  const SL = Math.max(0.35, (0.5 + 0.62 * v) * Math.sqrt(sy)), duty = Math.min(0.66, Math.max(0.31, 0.655 - 0.055 * v - run * 0.1)), front = 0.42 * SL * duty;
+  const mv = v > (r.mv ? 0.1 : 0.16) && r.still < 0.05, cy = Math.cos(r.yaw), ny = Math.sin(r.yaw);
+  r.w += ((mv ? 1 : 0) - r.w) * lp(7); r.sy += (r.py - r.sy) * lp(11);
+  let dx = r.vx / Math.max(v, 1e-3), dz = r.vz / Math.max(v, 1e-3);
+  if (mv && !r.mv) { const back = f => (f.x - r.px) * dx + (f.z - r.pz) * dz, s = back(F[0]) <= back(F[1]) ? 0 : 1; r.ph = (duty + (s ? 0.5 : 0)) % 1; }
+  if (!mv && r.mv) for (const f of F) if (f.sw) { f.fx = f.x; f.fz = f.z; f.fy = f.yaw; f.fg = f.y; f.u = 0; }
+  r.mv = mv; if (mv) r.ph = (r.ph + r.ds / SL) % 1;
+  for (const i of [0, 1]) {
+    const f = F[i], s = i ? 1 : -1; let pt = 0, lf = 0;
+    if (mv) {
+      const p = (r.ph + i * 0.5) % 1, am = Math.min(1.15, 0.35 + v * 0.55);
+      if (p < duty) { f.sw = false; const q = p / duty; pt = q < 0.16 ? -0.34 * (1 - q / 0.16) * am * (1 - run) : q > 0.52 ? _sm(0.52, 1.05, q) * 0.95 * am : 0; }
+      else {
+        const u = (p - duty) / (1 - duty); if (!f.sw) { f.sw = true; f.fx = f.x; f.fz = f.z; f.fy = f.yaw; f.fg = f.y; }
+        const rem = front + (1 - u) * (1 - duty) * SL, wd = s * (0.075 - run * 0.03) * sx, tx = r.px + dx * rem + wd * cy, tz = r.pz + dz * rem - wd * ny, k = u * u * (3 - 2 * u);
+        f.x = f.fx + (tx - f.fx) * k; f.z = f.fz + (tz - f.fz) * k; f.yaw = f.fy + _wrap(r.yaw - f.fy) * k; f.y = f.fg + (r.py - f.fg) * Math.min(1, u * 1.8);
+        lf = (0.03 + 0.03 * v + run * 0.1) * Math.sin(Math.PI * Math.min(1, u * 1.05)); pt = u < 0.45 ? 0.85 * am * (1 - u / 0.45) : -0.34 * am * (1 - run) * _sm(0.5, 1, u);
+      }
+      // الرجل اللي على الأرض بعدت زيادة (لف جامد أو وقف فجأة): قرّبها
+      const ox = f.x - r.px, oz = f.z - r.pz, od = Math.hypot(ox, oz), mx = 0.62 * SL + 0.12; if (od > mx) { f.x = r.px + ox / od * mx; f.z = r.pz + oz / od * mx; }
+    } else {
+      const h = rigHome(r, i, _rh);
+      if (f.sw) {
+        f.u = Math.min(1, f.u + dt / 0.32); const k = _sm(0, 1, f.u); f.x = f.fx + (h.x - f.fx) * k; f.z = f.fz + (h.z - f.fz) * k; f.yaw = f.fy + _wrap(h.yaw - f.fy) * k; f.y = f.fg + (r.py - f.fg) * k; lf = Math.sin(Math.PI * f.u) * 0.055; pt = Math.sin(Math.PI * f.u) * 0.25; if (f.u >= 1) f.sw = false;
+      } else if (!F[1 - i].sw && (Math.hypot(h.x - f.x, h.z - f.z) > 0.075 || Math.abs(_wrap(h.yaw - f.yaw)) > 0.38 || Math.abs(r.py - f.y) > 0.03)) { f.sw = true; f.u = 0; f.fx = f.x; f.fz = f.z; f.fy = f.yaw; f.fg = f.y; }
+    }
+    f.pitch += (pt - f.pitch) * lp(28); f.lift += (lf - f.lift) * lp(30);
+  }
+  // الحوض: بيعلى ويوطى ويلف مع الخطوة، ومحدود بطول الرجل
+  const w = r.w * Math.min(1.25, 0.4 + v * 0.5), p0 = r.ph * Math.PI * 2, st = Math.cos(p0 - duty * Math.PI), tw = Math.cos(p0), t = RIG.t + r.seed, idle = 1 - r.w;
+  const shift = Math.sin(t * 0.37) * 0.022 * idle, hx = -0.018 * st * w + shift, br = Math.sin(t * 1.55);
+  R.qh.setFromEuler(R.e.set(0.03 * r.w + run * 0.09, 0.13 * tw * w, -0.045 * st * w + shift * 1.6, 'YXZ'));
+  let hy = RGL.hip - 0.006 - run * 0.035 - (legFK ? 0 : 0.004) + (r.sy - r.py) / sy;
+  const A = [R.v1, R.v2];
+  for (const i of [0, 1]) {   // مكان الكاحل بالنسبة للجسم
+    const f = F[i], ox = f.x - r.px, oz = f.z - r.pz, lx = (ox * cy - oz * ny) / sx, lz = (ox * ny + oz * cy) / sx, fy = f.yaw - r.yaw, a = Math.abs(f.pitch), ca = Math.cos(a), sa = Math.sin(a);
+    const [of, ou] = f.pitch > 0 ? [0.11 - 0.11 * ca + RGL.ank * sa, 0.11 * sa + RGL.ank * ca] : [0.05 * ca - RGL.ank * sa - 0.05, 0.05 * sa + RGL.ank * ca];
+    A[i].set(lx + Math.sin(fy) * of, (f.y - r.py) / sy + ou + f.lift / sy, lz + Math.cos(fy) * of);
+    if (!f.sw) { const L = RGL.L1 + RGL.L2 - 0.006, q = Math.hypot(A[i].x - hx - (i ? 0.095 : -0.095), A[i].z); hy = Math.min(hy, A[i].y + Math.sqrt(Math.max(0.09, L * L - q * q))); }
+  }
+  hy = Math.max(hy, RGL.hip - (mv ? 0.075 + run * 0.02 : 0.1) + Math.min(0, (r.sy - r.py) / sy)); r.hy += (hy - r.hy) * lp(26); hy = Math.min(r.hy, hy + 0.012); r.hy = hy;
+  b.hips.position.set(hx, hy, 0); b.hips.quaternion.copy(R.qh);
+  // الرجلين
+  R.iq.copy(R.qh).invert();
+  for (const i of [0, 1]) {
+    const s = i ? 1 : -1, f = F[i], th = b['thigh' + i], sh = b['shin' + i], ft = b['foot' + i], toe = b['toe' + i];
+    if (legFK) { const x = c[i].rotation.x * fkw; th.rotation.set(x, 0, 0); sh.rotation.set(Math.max(0, x) * 1.4 + 0.04 + Math.max(0, -x) * 0.9, 0, 0); ft.rotation.set(-0.04 + Math.max(0, x) * 0.2, 0, 0); toe.rotation.set(0, 0, 0); rigHome(r, i, f); f.sw = false; f.y = r.py; continue; }
+    const fy = _wrap(f.yaw - r.yaw) + s * (0.1 + 0.05 * idle), py = fy * 0.6;
+    R.H.set(s * 0.095, 0, 0).applyQuaternion(R.qh).add(b.hips.position); R.P.set(Math.sin(py), 0.12, Math.cos(py));
+    const bend = rigIK(R.H, A[i], R.P, RGL.L1, RGL.L2, 1, R.q1);
+    th.quaternion.copy(R.iq).multiply(R.q1); sh.rotation.set(bend, 0, 0);
+    R.q2.copy(R.q1).multiply(sh.quaternion).invert(); ft.quaternion.copy(R.q2).multiply(R.q3.setFromEuler(R.e.set(f.pitch, fy, 0, 'YXZ'))); toe.rotation.set(-Math.max(0, f.pitch) * (f.sw ? 0.35 : 0.9), 0, 0);
+  }
+  // الضهر: عكس الحوض، والنفس، والميل
+  const lean = 0.02 * r.w + run * 0.08, cx = br * 0.012 + (r.act ? r.act.lean || 0 : 0);
+  R.qs.setFromEuler(R.e.set(lean * 0.5, -0.13 * tw * w, 0.03 * st * w - shift * 1.0, 'YXZ')); R.qc.setFromEuler(R.e.set(lean * 0.5 + cx, -0.14 * tw * w, 0.015 * st * w - shift * 0.6, 'YXZ'));
+  b.spine.quaternion.copy(R.qs); b.chest.quaternion.copy(R.qc); R.qt.copy(R.qh).multiply(R.qs).multiply(R.qc);
+  // الدراعات
+  const a0 = c[2].rotation, a1 = c[3].rotation, carry = a0.x < -1.1 && a1.x < -1.1 && Math.abs(a0.x - a1.x) < 0.06; r.cw += ((carry ? 1 : 0) - r.cw) * lp(9);
+  const shY = R.S.set(0, 0.1, 0).applyQuaternion(R.qh).add(b.hips.position); R.v3.set(0, 0.22, 0).applyQuaternion(R.q4.copy(R.qh).multiply(R.qs)); shY.add(R.v3);
+  R.q5.copy(R.qt).invert();
+  for (const i of [0, 1]) {
+    const s = i ? 1 : -1, z0 = s * 0.05, ct = i ? a1 : a0, raise = Math.abs(ct.x) > 0.56 || Math.abs(ct.z - z0) > 0.12; let ax, az, el;
+    if (!raise && (mv || r.w > 0.5)) { const fw = Math.cos(p0 + (i ? 0 : Math.PI) + 0.2), am = Math.min(0.95, 0.16 + 0.24 * v); ax = -am * fw + 0.04; el = 0.2 + 0.2 * Math.max(0, fw) * am * 2 + run * 1.15; az = z0 + s * 0.03; }
+    else { ax = ct.x; az = ct.z; el = 0.18 + Math.max(0, -ct.x) * 0.6; if (!raise) { ax += br * 0.012 - 0.02; az += s * (0.02 + br * 0.008); el += 0.06; } }
+    if (r.act && r.act.arm && !raise && i === r.act.side) { const q = r.act.w; ax += (-0.55 + Math.sin(RIG.t * 5.1) * 0.12 - ax) * q; az += (s * 0.1 - az) * q; el += (1.25 + Math.sin(RIG.t * 6.3 + 1) * 0.3 - el) * q; }
+    const k = lp(raise ? 22 : 16); r.arx[i] += (ax - r.arx[i]) * k; r.arz[i] += (az - r.arz[i]) * k; r.el[i] += (el - r.el[i]) * k; r.up[i] = raise || (r.act && r.act.arm && i === r.act.side && r.act.w > 0.3) ? 1 : 0;
+    const arm = b['arm' + i], fore = b['fore' + i], hd = b['hand' + i]; arm.quaternion.setFromEuler(R.e.set(r.arx[i], 0, r.arz[i], 'XYZ')); let e = -r.el[i];
+    if (r.cw > 0.01) {   // شايل كرتونة: الكفّين على جنابها
+      R.v4.set(s * (r.shW + 0.02), 0.19, 0).applyQuaternion(R.qt).add(shY); R.v5.set(s * 0.255 / sx, 1.2 / sy, 0.33 / sx); R.P.set(s * 0.45, -0.8, -0.35);
+      const e2 = rigIK(R.v4, R.v5, R.P, RGL.A1, RGL.A2, -1, R.q1); arm.quaternion.slerp(R.q6.copy(R.q5).multiply(R.q1), r.cw); e += (e2 - e) * r.cw;
+    }
+    fore.rotation.set(e, 0, 0); hd.rotation.set(-0.06, 0, -s * 0.07); b['fing' + i].rotation.set(0, 0, -s * (hd.children.length > 1 ? 1.25 : 0.32 + 0.05 * br - r.cw * 0.2));
+    if (r.up[i]) { R.q1.copy(R.qt).multiply(arm.quaternion); r.hp[i].set(s * (r.shW + 0.02), 0.19, 0).applyQuaternion(R.qt).add(shY).add(R.v4.set(0, -RGL.A1, 0).applyQuaternion(R.q1)); r.hp[i].add(R.v4.set(0, -RGL.A2, 0).applyQuaternion(R.q1.multiply(fore.quaternion))); }
+  }
+  // الراس: ثابتة رغم لفة الكتف، وبتبص عليك لما تقرّب
+  rigLook(r, dt); R.e.setFromQuaternion(R.qt, 'YXZ'); const ty = r.ly - R.e.y, tp = r.lp - R.e.x, tr = -R.e.z;
+  b.neck.quaternion.setFromEuler(R.e.set(tp * 0.4, ty * 0.4, tr * 0.5, 'YXZ')); b.head.quaternion.setFromEuler(R.e.set(tp * 0.6, ty * 0.6, tr * 0.5, 'YXZ'));
+}
+// زاوية بص الراس (لفة وميل) بالنسبة للجسم، بتتحرك بنعومة
+function rigLook(r, dt) {
+  const cam = camera.position, dx = cam.x - r.px, dz = cam.z - r.pz, d = Math.hypot(dx, dz), a = _wrap(Math.atan2(dx, dz) - r.yaw), t = RIG.t + r.seed; let y, p, w;
+  if (r.g !== RT.me && d < (r.v > 0.3 ? 2.8 : 4) && d > 0.3 && Math.abs(a) < 1.75 && !state.riding) { y = clamp(a, -1.05, 1.05); p = clamp(-Math.atan2(cam.y - 0.08 - (r.py + 1.68 * r.body.scale.y), d), -0.45, 0.5); w = 1; }
+  else { y = (Math.sin(t * 0.31) * Math.sin(t * 0.83 + 1.3)) * (r.v > 0.3 ? 0.22 : 0.4); p = Math.sin(t * 0.53) * 0.05 + 0.03; w = 0; }
+  if (r.act) { const q = r.act, k = q.w; if (q.kind === 'yes') p += Math.sin(q.t * 9) * 0.13 * k; else if (q.kind === 'no') y += Math.sin(q.t * 8) * 0.26 * k; else p += Math.sin(q.t * 6.5) * 0.045 * k; }
+  const k = 1 - Math.exp(-(r.act ? 14 : w ? 6 : 3) * dt); r.ly += (y - r.ly) * k; r.lp += (p - r.lp) * k; r.lw += (w - r.lw) * k;
+}
+// إيماءة: yes / no / talk
+function rigAct(g, kind, dur = 1.6) { const r = g && g.userData && g.userData.rig; if (!r) return; r.act = { kind, t: 0, dur, w: 0, arm: kind === 'talk', side: Math.random() < 0.5 ? 0 : 1, lean: 0 }; const it = g.userData.rpE && g.userData.rpE.inst; if (it) rpAct(it, kind); }
+function rigTalkNear(kind = 'talk', dur = 2.6) {
+  if (!rigLv()) return; const c = camera.position; camera.getWorldDirection(rigTmp().v6); const f = _rg.v6; let best = null, bd = 3;
+  for (const r of RIG.act) { const dx = r.px - c.x, dz = r.pz - c.z, d = Math.hypot(dx, dz); if (d < bd && (dx * f.x + dz * f.z) / Math.max(d, 0.01) > 0.55) { bd = d; best = r; } } if (best) rigAct(best.g, kind, dur);
+}
+// ---------- جلد واحد متصل فوق العضم (للقريبين بس) ----------
+let RSG = null;
+// نص بنطلون: من فوق نص بيضاوي (بيقفل مع النص التاني عند النص) وبينزل يتحوّل لرجل مدورة، فمفيش فاصل بين الحوض والفخد
+function rigPants(a, b, thin = 1) {   // thin: رجل أرفع تحت الجيبة عشان ماتطلعش منها
+  const R = [[1.03, 0.135, 0.084, 0], [0.984, 0.141, 0.09, 0], [0.977, Math.min(a, 0.157), Math.min(b, 0.105), 0], [0.96, Math.min(a, 0.161), Math.min(b, 0.109), 0], [0.92, a * 0.98, b * 0.98, 0], [0.88, a, b, 0], [0.845, a, b * 0.99, 0.05], [0.81, a, b * 0.97, 0.3], [0.77, a * 0.98, b * 0.92, 0.68], [0.73, a * 0.96, b * 0.88, 0.93], [0.68, a, b, 1], [0.62, 0, 0, 1], [0.55, 0, 0, 1], [0.51, 0, 0, 1], [0.48, 0, 0, 1], [0.45, 0, 0, 1], [0.42, 0, 0, 1], [0.38, 0, 0, 1], [0.33, 0, 0, 1], [0.25, 0, 0, 1], [0.16, 0, 0, 1], [0.09, 0, 0, 1], [0.045, 0, 0, 1]];
+  const rad = y => { const k = [[0.92, 0.094], [0.83, 0.093], [0.72, 0.087], [0.62, 0.078], [0.55, 0.069], [0.48, 0.063], [0.42, 0.0598], [0.33, 0.064], [0.25, 0.06], [0.16, 0.05], [0.09, 0.044], [0.04, 0.0425]]; for (let i = 1; i < k.length; i++) if (y >= k[i][0]) return k[i][1] + (k[i - 1][1] - k[i][1]) * Math.min(1, (y - k[i][0]) / (k[i - 1][0] - k[i][0])); return 0.0425; };
+  const A = 11, I = 5, n = A + I, pos = [], nor = [], idx = [], own = [];
+  R.forEach(([y, ax, bz, m], j) => { const q = rad(y) * (1 + (thin - 1) * _sm(0.3, 0.5, y)), zo = -0.013 * Math.exp(-(((y - 0.34) / 0.08) ** 2)) + 0.006 * Math.exp(-(((y - 0.47) / 0.05) ** 2));
+    for (let i = 0; i < n; i++) {
+      const arc = i < A, t = arc ? i / (A - 1) : (i - A + 1) / (I + 1), th = arc ? (0.5 - t) * Math.PI : 0, al = (arc ? 120 - 240 * t : -120 - 120 * t) * Math.PI / 180;
+      const dx = arc ? ax * Math.cos(th) : 0, dz = arc ? bz * Math.sin(th) : -bz + 2 * bz * t, cx = 0.095 + q * Math.cos(al), cz = q * Math.sin(al) + zo;
+      let nx = arc ? Math.cos(th) / (ax || 1) : -1, nz = arc ? Math.sin(th) / (bz || 1) : 0; const l = Math.hypot(nx, nz) || 1; nx = nx / l * (1 - m) + Math.cos(al) * m; nz = nz / l * (1 - m) + Math.sin(al) * m; const L = Math.hypot(nx, nz) || 1;
+      pos.push(dx + (cx - dx) * m, y, dz + (cz - dz) * m); nor.push(nx / L, 0, nz / L); own.push(m);
+      if (j) { const p = (j - 1) * n, c = j * n, k = (i + 1) % n; idx.push(p + i, c + i, p + k, c + i, c + k, p + k); }
+    } });
+  // ميل السطح لفوق وتحت: من فرق نصف القطر بين كل دور والتاني
+  for (let j = 0; j < R.length; j++) { const u = Math.max(0, j - 1), d = Math.min(R.length - 1, j + 1); for (let i = 0; i < n; i++) { const a0 = (u * n + i) * 3, b0 = (d * n + i) * 3, o = (j * n + i) * 3, dy = pos[a0 + 1] - pos[b0 + 1], g = ((pos[a0] - pos[b0]) * nor[o] + (pos[a0 + 2] - pos[b0 + 2]) * nor[o + 2]) / (dy || 1), l = Math.hypot(1, g); nor[o] /= l; nor[o + 2] /= l; nor[o + 1] = -g / l; } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx); g.own = own; return g;
+}
+function rigFlip(g) { const p = g.attributes.position, n = g.attributes.normal, I = g.index.array; for (let i = 0; i < p.count; i++) { p.setX(i, -p.getX(i)); n.setX(i, -n.getX(i)); } for (let i = 0; i < I.length; i += 3) { const t = I[i]; I[i] = I[i + 1]; I[i + 1] = t; } return g; }
+function rigSkinGeos() {
+  if (RSG) return RSG; const lathe = (pts, seg) => new THREE.LatheGeometry(pts.slice().sort((a, b) => a[1] - b[1]).map(([r, y]) => new THREE.Vector2(r, y)), seg);
+  // جيبة من الوسط لتحت (بدل حوض وفوقيه جيبة)
+  const sk = lathe([[0.001, 0.03], [0.138, 0.025], [0.15, 0], [0.168, -0.05], [0.184, -0.11], [0.192, -0.17], [0.198, -0.24], [0.206, -0.32], [0.216, -0.4], [0.228, -0.48], [0.242, -0.56], [0.256, -0.64], [0.269, -0.72], [0.28, -0.8], [0.27, -0.804], [0.001, -0.808]], 20);
+  RSG = { pants: { 0: rigPants(0.17, 0.12), 1: rigPants(0.187, 0.13), 2: rigPants(0.14, 0.09, 0.7) }, skirt: sk, up: lathe([[0.001, 0.035], [0.03, 0.03], [0.05, 0.005], [0.056, -0.05], [0.052, -0.14], [0.046, -0.22], [0.044, -0.26], [0.043, -0.29], [0.0425, -0.31]], 11), fo: lathe([[0.0425, -0.31], [0.043, -0.335], [0.044, -0.37], [0.04, -0.44], [0.034, -0.51], [0.031, -0.55], [0.001, -0.565]], 11),
+    palm: new THREE.SphereGeometry(1, 9, 7), fing: lathe([[0.001, 0.008], [0.0085, 0], [0.0088, -0.03], [0.0078, -0.06], [0.001, -0.07]], 6) };
+  return RSG;
+}
+function rigSkin(r) {
+  const S = rigSkinGeos(), bone = Object.fromEntries(RIG_B.map((n, i) => [n, i])), L = [], W = [], G = personGeos(), shW = r.shW;
+  const add = (g, c, x, y, z, wf) => { L.push({ g, c }); W.push([g.attributes.position.count, x, y, z, wf]); g.translate(x, y, z); };
+  const trunk = (x, y) => { const h = 1 - _sm(0.97, 1.09, y), c = _sm(1.1, 1.3, y), n = _sm(1.485, 1.53, y); return [[bone.hips, h], [bone.spine, Math.max(0, 1 - h - c)], [bone.chest, c * (1 - n)], [bone.neck, n]]; };
+  const shd = i => (x, y) => { const k = 0.55 * _sm(shW - 0.05, shW + 0.03, Math.abs(x)); return [[bone.chest, 1 - k], [bone['arm' + i], k]]; };
+  const skirt = (x, y) => { const k = _sm(0.96, 0.58, y), l = _sm(0.13, -0.13, x), lo = _sm(0.55, 0.28, y) * 0.45, u = k < 0.999 ? 0 : lo; return [[k < 0.999 ? bone.hips : bone.shin0, k < 0.999 ? 1 - k : l * u], [bone.thigh0, k * l * (1 - u)], [bone.thigh1, k * (1 - l) * (1 - u)], [bone.shin1, (1 - l) * u]]; };
+  const head = (x, y) => { const k = _sm(1.53, 1.42, y) * 0.85; return [[bone.head, 1 - k], [bone.chest, k]]; };
+  const rigid = n => () => [[bone[n], 1]];
+  for (const D of r.desc) {
+    const i = D.s > 0 ? 1 : 0, s = i ? 1 : -1;
+    if (D.k === 'leg') { const src = S.pants[r.dress ? 2 : r.fem ? 1 : 0], g = src.clone(); if (i === 0) rigFlip(g); let c = 0;
+      add(g, D.c, 0, 0, 0, (x, y) => { const m = src.own[c++ % src.own.length], ow = Math.max(m, 0.5 + 0.5 * _sm(0, 0.06, Math.abs(x))), h = 1 - _sm(0.985, 0.8, y), a = _sm(0.535, 0.405, y), t = _sm(0.1, 0.055, y) * 0.6, T = 1 - h;
+        return y > 0.6 ? [[bone.hips, h], [bone['thigh' + i], T * ow], [bone['thigh' + (1 - i)], T * (1 - ow)]] : [[bone['thigh' + i], 1 - a], [bone['shin' + i], a * (1 - t)], [bone['foot' + i], a * t]]; }); }
+    else if (D.k === 'shoe') for (const g of D.mk()) add(g.g, g.c, s * 0.095, 0.06, 0, (x, y, z) => { const k = _sm(0.07, 0.12, z); return [[bone['foot' + i], 1 - k], [bone['toe' + i], k]]; });
+    else if (D.k === 'arm') {
+      const X = s * (shW + 0.02), wf = (x, y) => { const q = y - 1.43, a = _sm(-0.24, -0.36, q), h = _sm(-0.535, -0.565, q) * 0.7, t = _sm(-0.03, 0.03, q) * 0.4; return [[bone.chest, t], [bone['arm' + i], (1 - a) * (1 - t)], [bone['fore' + i], a * (1 - h)], [bone['hand' + i], a * h]]; };
+      add(S.up.clone(), D.c, X, 1.43, 0, wf); add(S.fo.clone(), D.c2, X, 1.43, 0, wf);
+      const y0 = 1.43 - 0.56; add(S.palm.clone().scale(0.019, 0.052, 0.04), D.skin, X, y0 - 0.045, 0.004, rigid('hand' + i));
+      for (let k = 0; k < 4; k++) add(S.fing.clone().scale(1, [0.85, 1.02, 1.08, 0.98][k], 1), D.skin, X, y0 - 0.085, -0.024 + k * 0.0185, (x, y) => { const q = _sm(y0 - 0.08, y0 - 0.1, y); return [[bone['hand' + i], 1 - q], [bone['fing' + i], q]]; });
+      add(S.fing.clone().scale(1.15, 0.85, 1.15).rotateX(-0.75), D.skin, X - s * 0.004, y0 - 0.035, 0.038, rigid('hand' + i));
+    } else for (const g of D.mk()) { if (g.w === 'pel') continue; if (g.w === 'skirt') g.g = S.skirt.clone().scale(1, 1, 0.74).translate(0, 1.0, 0); add(g.g, g.c, 0, D.k === 'head' ? r.b.head.position.y + 1.5 : 0, 0, D.k === 'head' ? (r.kid ? rigid('head') : head) : g.w === 'skirt' ? skirt : g.w === 'sh0' ? shd(0) : g.w === 'sh1' ? shd(1) : trunk); }
+  }
+  const m0 = mergeGeos(L, 'man'), geo = m0.geometry, P = geo.attributes.position, si = new Uint8Array(P.count * 4), sw = new Float32Array(P.count * 4); let o = 0;
+  for (const [n, , , , wf] of W) { for (let i = 0; i < n; i++, o++) { const q = wf(P.getX(o), P.getY(o), P.getZ(o)); let t = 0; for (const [, k] of q) t += k; q.forEach(([bn, k], j) => { si[o * 4 + j] = bn; sw[o * 4 + j] = k / t; }); } }
+  geo.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(si, 4)); geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4)); geo.computeBoundingSphere(); geo.boundingSphere.radius += 0.35;
+  if (!RIG.mat) { RIG.mat = new THREE.MeshLambertMaterial({ vertexColors: true, skinning: true }); }
+  const mesh = new THREE.SkinnedMesh(geo, RIG.mat), rest = n => { let x = 0, y = 0, z = 0; for (let q = r.b[n]; q !== r.body; q = q.parent) { const d = q === r.b.hips ? { x: 0, y: RGL.hip, z: 0 } : q.position; x += d.x; y += d.y; z += d.z; } return new THREE.Matrix4().makeTranslation(-x, -y, -z); };
+  mesh.castShadow = true; mesh.__noInst = true; r.body.add(mesh); mesh.bind(new THREE.Skeleton(RIG_B.map(n => r.b[n]), RIG_B.map(rest)), new THREE.Matrix4()); r.skin = mesh; mesh.visible = false; return mesh;
+}
+function rigShow(r, on) { if (on === !!r.sk) return; r.sk = on; r.skin.visible = on; for (const m of r.parts) m.visible = !on; }
+function rigDrop(r) { rigShow(r, false); if (r.skin) { RIG.sk--; r.skin.parent && r.skin.parent.remove(r.skin); r.skin.geometry.dispose(); r.skin.skeleton.dispose(); r.skin = null; } }
+// ---------- كل فريم ----------
+function rigScan() {
+  const L = rigLv(), o = RIG_LV[L || 1], cam = camera.position, near = []; RIG.act.length = 0; camera.getWorldDirection(rigTmp().v6); const f = _rg.v6, real = typeof RP !== 'undefined' && RP.ready && RP_N[rpLevel()];
+  for (let i = RIG.list.length - 1; i >= 0; i--) {
+    const r = RIG.list[i], g = r.g; if (g === (typeof RT !== 'undefined' && RT.me)) continue;
+    if (!g.parent) { if (r.sk) rigShow(r, false); if ((r.lost += 0.25) > 120) { rigDrop(r); RIG.list.splice(i, 1); } r.vis = false; continue; } r.lost = 0;
+    let v = true; for (let p = g; p; p = p.parent) if (!p.visible) { v = false; break; }
+    if (!v) { r.vis = false; if (r.sk) rigShow(r, false); continue; } r.vis = true;
+    const e = g.matrixWorld.elements, dx = e[12] - cam.x, dz = e[14] - cam.z; r.d = Math.hypot(dx, dz, e[13] - cam.y); r.back = (dx * f.x + dz * f.z) < -3; if (r.d < o.far) RIG.act.push(r);
+    if (L && !r.noSkin && r.body.visible && r.d < (real && g.userData.rpE ? Math.min(9, o.near) : o.near) && !r.back) near.push(r); else if (r.sk) rigShow(r, false);
+  }
+  near.sort((a, b) => a.d - b.d); let made = 0;
+  near.forEach((r, i) => { if (i >= o.skin) { if (r.sk) rigShow(r, false); return; } if (!r.skin) { if (made++) return; rigSkin(r); RIG.sk++; } rigShow(r, true); });
+  if (RIG.sk > o.skin * 3) { const old = RIG.list.filter(r => r.skin && !r.sk).sort((a, b) => b.d - a.d); while (RIG.sk > o.skin * 2 && old.length) rigDrop(old.shift()); }
+}
+function rigUpdate(dt) {
+  if (!camera) return; rigTmp(); const L = rigLv(), o = RIG_LV[L || 1]; RIG.t += dt; RIG.n++;
+  if ((RIG.scan -= dt) <= 0) { RIG.scan = 0.25; rigScan(); }
+  for (let i = 0; i < RIG.act.length; i++) {
+    const r = RIG.act[i]; if (!r.g.visible) continue; r.acc += dt; if (r.act && ((r.act.t += dt), (r.act.w = Math.min(1, r.act.t * 4, Math.max(0, r.act.dur - r.act.t) * 3)), r.act.t > r.act.dur)) r.act = null;
+    const ev = r.back ? 4 : r.d < o.full ? 1 : r.d < o.full * 1.6 ? 2 : 3; if (ev > 1 && (RIG.n + i) % ev) continue;
+    if (L) rigPose(r, Math.min(r.acc, 0.15)); else { if (r.auto) rigMotion(r, r.acc); rigFlat(r); } r.acc = 0;
+  }
+  vehUpdate(dt);
+}
+function rigRefresh() { const L = rigLv(); for (const r of RIG.list) { r.init = false; if (!L) { if (r.skin) rigDrop(r); rigFlat(r); } }
+  if (!L) for (const c of RIG.veh) { if (c.ch) { c.ch.rotation.set(0, 0, 0); c.ch.position.y = 0; } c.p = c.r = c.pv = c.rv = c.st = c.st0 = 0; for (const w of c.W) { w.h.rotation.y = w.base; w.m.rotation.x = 0; } } RIG.scan = 0; }
+// اللاعب نفسه في انعكاس الإزاز
+function rigMe(g) { const r = g.userData.rig, now = performance.now(), dt = clamp((now - (r.tm || now)) / 1000, 0, 0.15); r.tm = now; rigTmp(); if (rigLv()) { if (dt > 0.001 || !r.init) rigPose(r, dt); } else rigFlat(r); }
+const rigFree = g => { const r = g.userData && g.userData.rig; if (!r) return; rigDrop(r); for (const m of r.parts) m.geometry.dispose(); const i = RIG.list.indexOf(r); if (i >= 0) RIG.list.splice(i, 1); const j = RIG.act.indexOf(r); if (j >= 0) RIG.act.splice(j, 1); };
+// ---------- الناس الحقيقيين: فوق الحركة المسجلة ----------
+const RP_BN = { hips: 'Hips', sp: 'Spine1', neck: 'Neck', head: 'Head', ul0: 'RightUpLeg', ll0: 'RightLeg', ft0: 'RightFoot', to0: 'RightToeBase', ul1: 'LeftUpLeg', ll1: 'LeftLeg', ft1: 'LeftFoot', to1: 'LeftToeBase', ua0: 'RightArm', fa0: 'RightForeArm', ha0: 'RightHand', ua1: 'LeftArm', fa1: 'LeftForeArm', ha1: 'LeftHand' };
+function rpBones(root) { const B = {}, inv = Object.fromEntries(Object.entries(RP_BN).map(([k, v]) => ['mixamorig' + v, k])); root.traverse(o => { if (o.isBone && inv[o.name]) B[inv[o.name]] = o; }); return Object.keys(RP_BN).every(k => B[k]) ? B : null; }
+// سرعة المشي والجري المسجلة (متر/ثانية لكل متر طول رجل): بتتقاس مرة واحدة من رجل واقفة على الأرض
+function rpPace(it) {
+  if (RP.pace) return RP.pace; const P = {}, B = it.B, v = new THREE.Vector3(), N = 40, par = it.root.parent; if (par) par.remove(it.root); const s0 = it.root.scale.x; it.root.position.set(0, 0, 0); it.root.rotation.set(0, 0, 0); it.root.scale.setScalar(1);
+  for (const k of ['walk', 'run']) { const c = it.T.clips[k]; if (!c) continue; const m = new THREE.AnimationMixer(it.root), a = m.clipAction(c); a.play(); const Z = [], Y = [];
+    for (let i = 0; i <= N; i++) { m.setTime(c.duration * (i % N) / N); it.root.updateMatrixWorld(true); B.to1.getWorldPosition(v); Z.push(v.z); Y.push(v.y); }
+    const lo = Math.min(...Y), sp = []; for (let i = 0; i < N; i++) if (Y[i] < lo + 0.012 && Y[i + 1] < lo + 0.012 && Z[i] > Z[i + 1]) sp.push((Z[i] - Z[i + 1]) * N / c.duration); sp.sort((a, b) => a - b); P[k] = sp.length ? sp[sp.length >> 1] : k === 'walk' ? 1.5 : 3.3; m.stopAllAction(); m.uncacheRoot(it.root); }
+  it.root.scale.setScalar(s0); if (par) par.add(it.root); P.hip = it.T.hip || 0.9; return (RP.pace = P);
+}
+const rpAct = (it, kind) => { const a = kind === 'yes' ? it.yes : kind === 'no' ? it.no : null; if (a) { a.reset(); a.setLoop(THREE.LoopOnce); a.play(); it.ges = { a, t: 0, d: a.getClip().duration }; } };
+const _mw = b => { b.updateMatrix(); b.matrixWorld.multiplyMatrices(b.parent.matrixWorld, b.matrix); };
+const _qw = (b, q) => q.setFromRotationMatrix(_rg.m.extractRotation(b.matrixWorld));
+// مفصلين على عضم جاهز: a → b → c توصل للهدف t والمفصل ناحية pole (كله في العالم)
+function rpIK(a, b, c, t, pole, keep) {
+  const R = _rg, pa = R.v1.setFromMatrixPosition(a.matrixWorld), pb = R.v2.setFromMatrixPosition(b.matrixWorld), pc = R.v3.setFromMatrixPosition(c.matrixWorld), L1 = pa.distanceTo(pb), L2 = pb.distanceTo(pc);
+  const Qp = _qw(a.parent, R.q1), Qa = _qw(a, R.q2), Qb = _qw(b, R.q3), Qc = keep ? _qw(c, R.q4) : null, u = R.u.subVectors(t, pa), d = Math.min(Math.max(u.length(), Math.abs(L1 - L2) + 0.02), (L1 + L2) * 0.9995); u.normalize();
+  const p = R.p.copy(pole).addScaledVector(u, -pole.dot(u)); if (p.lengthSq() < 1e-8) return; p.normalize(); const c1 = clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1), s1 = Math.sqrt(1 - c1 * c1);
+  const K = R.k.copy(pa).addScaledVector(u, c1 * L1).addScaledVector(p, s1 * L1), E = R.X.copy(pa).addScaledVector(u, d);
+  Qa.premultiply(R.q5.setFromUnitVectors(R.Y.subVectors(pb, pa).normalize(), R.Z.subVectors(K, pa).normalize())); Qb.premultiply(R.q5.setFromUnitVectors(R.Y.subVectors(pc, pb).normalize(), R.Z.subVectors(E, K).normalize()));
+  a.quaternion.copy(Qp.invert()).multiply(Qa); b.quaternion.copy(R.q6.copy(Qa).invert()).multiply(Qb); if (keep) { if (keep.y) Qc.premultiply(R.q5.setFromAxisAngle(R.up, keep.y)); c.quaternion.copy(R.q6.copy(Qb).invert()).multiply(Qc); }
+  _mw(a); _mw(b); _mw(c);
+}
+function rpRig(e, it, dt) {
+  const B = it.B, r = e.obj.userData.rig, R = rigTmp(); if (!B) return; const lp = k => 1 - Math.exp(-k * dt), s = it.root.scale.x;
+  e.obj.updateWorldMatrix(true, false); const m = e.obj.matrixWorld.elements, x = m[12], y = m[13], z = m[14], lag = r ? r.lag : 0, yaw = Math.atan2(m[8], m[10]) - lag; it.root.rotation.y = -lag;
+  // طلوع ونزول الرصيف بنعومة
+  if (it.sy === undefined || Math.abs(it.sy - y) > 0.6) it.sy = y; it.sy += (y - it.sy) * lp(11); it.root.position.y = it.sy - y;
+  B.hips.updateWorldMatrix(true, false);
+  const F = it.F || (it.F = [0, 1].map(() => ({ on: false, x: 0, z: 0, yaw: 0, ox: 0, oz: 0, oy: 0, st: 0 }))), walk = it.w > 0.35;
+  for (const i of [0, 1]) {
+    const f = F[i], a = B['ul' + i], b = B['ll' + i], c = B['ft' + i], t = B['to' + i]; _mw(a); _mw(b); _mw(c); _mw(t);
+    const tx = t.matrixWorld.elements[12], ty = t.matrixWorld.elements[13], tz = t.matrixWorld.elements[14], al = (tx - x) * Math.sin(yaw) + (tz - z) * Math.cos(yaw); let lift = 0;
+    if (Math.abs(al - (f.al || 0)) > 0.3 * dt) f.fw = al > (f.al || 0); f.al = al;   // رايحة لقدام = لسه في الهوا حتى لو قريبة من الأرض
+    const down = (ty - it.sy < 0.004 * s && !f.fw) || !walk;
+    if (Math.hypot(tx + f.ox - f.x, tz + f.oz - f.z) > 0.9) f.on = false;
+    if (f.st > 0) {   // خطوة في المكان: ينقل رجله للمكان الجديد
+      f.st = Math.max(0, f.st - dt / 0.38); const k = _sm(0, 1, f.st); f.ox = f.bx * k; f.oz = f.bz * k; f.oy = f.by * k; lift = Math.sin(Math.PI * f.st) * 0.06; if (!f.st || walk) { f.st = 0; f.on = false; }
+    } else if (down) {
+      if (!f.on) { f.on = true; f.x = tx + f.ox; f.z = tz + f.oz; f.yaw = yaw + f.oy; }
+      f.ox = f.x - tx; f.oz = f.z - tz; f.oy = _wrap(f.yaw - yaw); const od = Math.hypot(f.ox, f.oz);
+      if (walk) { f.oy *= 0.5; if (od > 0.16) { f.ox *= 0.16 / od; f.oz *= 0.16 / od; f.x = tx + f.ox; f.z = tz + f.oz; } }
+      else if (F[1 - i].st <= 0 && (od > 0.1 || Math.abs(f.oy) > 0.42)) { f.st = 1; f.bx = f.ox; f.bz = f.oz; f.by = f.oy; }
+    } else { f.on = false; const k = 1 - lp(9); f.ox *= k; f.oz *= k; f.oy *= k; }
+    const dy = (Math.abs(y - it.sy) > 0.004 ? clamp(y - it.sy, -0.2, 0.2) * (down ? 1 : 0.5) : 0) + lift;
+    if (Math.abs(f.ox) + Math.abs(f.oz) + Math.abs(f.oy) + Math.abs(dy) < 0.002) continue;
+    const pa = R.H.setFromMatrixPosition(a.matrixWorld), pb = R.A.setFromMatrixPosition(b.matrixWorld), pc = R.S.setFromMatrixPosition(c.matrixWorld);
+    R.P.copy(pb).sub(pa); R.v4.copy(pc).sub(pa).normalize(); R.P.addScaledVector(R.v4, -R.P.dot(R.v4)); R.P.addScaledVector(R.v5.set(Math.sin(yaw), 0, Math.cos(yaw)), 0.02);
+    // الكاحل = مكان مشط الرجل المثبّت + المسافة بينهم بعد اللفة
+    const ax = pc.x - tx, az = pc.z - tz, cy = Math.cos(f.oy), ny = Math.sin(f.oy); R.v6.set(tx + f.ox + ax * cy + az * ny, pc.y + dy, tz + f.oz - ax * ny + az * cy); it.k0 = it.k0 || {}; it.k0.y = f.oy; rpIK(a, b, c, R.v6, R.P, it.k0);
+  }
+  const chain = b => { const L = []; for (let q = b; q && q !== B.hips; q = q.parent) L.push(q); for (let i = L.length - 1; i >= 0; i--) _mw(L[i]); };
+  // الراس بتبص عليك، والإيماءات
+  chain(B.head);
+  if (r) {
+    const w = it.lw = (it.lw || 0) + ((r.lw > 0.02 || r.act ? 1 : 0) - (it.lw || 0)) * lp(4); if (w > 0.01) { const gs = it.ges ? 0.35 : 1, ly = clamp(r.ly, -1.05, 1.05) * w * gs, lpz = r.lp * w * gs * 0.8;
+      for (const [b, k] of [[B.sp, 0.12], [B.neck, 0.35], [B.head, 0.53]]) { const Qp = _qw(b.parent, R.q1), Qb = _qw(b, R.q2); R.q3.setFromAxisAngle(R.up, ly * k); R.q4.setFromAxisAngle(R.v1.set(Math.cos(yaw + ly), 0, -Math.sin(yaw + ly)), lpz * k); Qb.premultiply(R.q4).premultiply(R.q3); b.quaternion.copy(Qp.invert()).multiply(Qb); chain(B.head); } }
+    // الإيدين: لو الهيكل الخفيف رافع إيده لحاجة، الإيد الحقيقية توصل لنفس المكان
+    it.aw = it.aw || [0, 0]; const sc = r.body.scale;
+    for (const i of [0, 1]) {
+      it.aw[i] += ((r.up[i] ? 1 : 0) - it.aw[i]) * lp(9); const w2 = it.aw[i]; if (w2 < 0.02) continue; chain(B['ha' + i]); const sd = i ? 1 : -1, cy = Math.cos(yaw), ny = Math.sin(yaw), h = r.hp[i];
+      const hx = h.x * sc.x, hz = h.z * sc.z; R.v5.set(x + hx * cy + hz * ny, it.sy + h.y * sc.y, z - hx * ny + hz * cy); R.v4.setFromMatrixPosition(B['ha' + i].matrixWorld); R.v5.lerpVectors(R.v4, R.v5, w2);
+      R.P.set(sd * 0.45, -0.8, -0.4); const qx = R.P.x, qz = R.P.z; R.P.x = qx * cy + qz * ny; R.P.z = -qx * ny + qz * cy; R.v6.copy(R.v5); rpIK(B['ua' + i], B['fa' + i], B['ha' + i], R.v6, R.P, null);
+    }
+    // اللي في إيده يتنقل مع الإيد الحقيقية
+    if (it.items) for (const q of it.items) { const hb = B['ha' + q.i]; chain(hb); R.v1.setFromMatrixPosition(hb.matrixWorld); _qw(hb, R.q1); R.q2.setFromAxisAngle(R.up, yaw + lag).invert(); q.o.position.copy(R.v1).sub(R.v2.set(x, y, z)).applyQuaternion(R.q2); R.v3.setFromMatrixPosition(B['fa' + q.i].matrixWorld); R.v3.subVectors(R.v1, R.v3).normalize().applyQuaternion(R.q2); q.o.position.addScaledVector(R.v3, 0.09); }
+  }
+}
+const rigItems = r => { const L = []; for (const i of [0, 1]) for (const o of r.b['hand' + i].children) if (o !== r.b['fing' + i]) L.push({ o, i, p: o.position.clone() }); return L; };
+function rpRigOn(e, it) { const r = e.obj.userData.rig; it.F = it.sy = it.ges = it.snap = undefined; it.lw = 0; it.aw = [0, 0]; if (it.yes) { it.yes.stop(); it.no.stop(); } it.items = r && !e.baked ? rigItems(r) : []; for (const q of it.items) e.obj.add(q.o); }
+function rpRigOff(e, it) { const r = e.obj.userData.rig; if (r && it.items) for (const q of it.items) { q.o.position.copy(q.p); r.b['hand' + q.i].add(q.o); } it.items = null; }
+// اللي احنا بنعدّله فوق الحركة المسجلة لازم يترجّع قبل الفريم اللي بعده (المكسر مابيكتبش العضمة لو قيمتها ماتغيرتش)
+const RP_TB = ['sp', 'neck', 'head', 'ul0', 'll0', 'ft0', 'ul1', 'll1', 'ft1', 'ua0', 'fa0', 'ua1', 'fa1'];
+const rpKeep = it => { const S = it.snap || (it.snap = RP_TB.map(() => new THREE.Quaternion())); RP_TB.forEach((k, i) => S[i].copy(it.B[k].quaternion)); };
+const rpBack = it => { if (it.snap) RP_TB.forEach((k, i) => it.B[k].quaternion.copy(it.snap[i])); };
+// ---------- العربيات: العجل لوحده بيلف ويوجّه، والجسم على تعليق ----------
+let VW = null;   // وقت البناء: لو شغال، العجل مابيتدمجش مع الجسم وبيتسجل مكانه
+const vehBody = (mk, z) => { const o = VW; VW = []; VW.z = z; try { const g = mk(); g.__wh = VW; return g; } finally { VW = o; } };
+const vehTurn = g => { if (VW) for (const q of VW) { const x = q.x; q.x = -q.z; q.z = x; q.a = q.a === 'x' ? 'z' : 'x'; } return g.rotateY(-Math.PI / 2); };   // الشكل بيتلف بعد التجميع: العجل كمان
+const wheelGeo = (r, w) => ssKeep('wh' + r.toFixed(3) + '/' + w.toFixed(3), lv => partsGeo([{ g: lv ? ssWheel(r, w, lv) : new THREE.CylinderGeometry(r, r, w, 14).rotateZ(Math.PI / 2), c: lv ? null : TIRE }]));
+// body: الجسم من غير عجل. f: اتجاه قدام ('x' أو '-z'). ch: الجزء اللي بيتهز على التعليق
+function vehRig(root, ch, body, f) {
+  const W = []; for (const q of body.geometry.__wh || []) {
+    const h = new THREE.Group(), m = ssMesh(wheelGeo(q.r, q.w), fleetMat()); m.castShadow = true; h.position.set(q.x, q.y, q.z);
+    const base = q.a === 'x' ? (q.x < 0 ? Math.PI : 0) : q.z > 0 ? -Math.PI / 2 : Math.PI / 2; h.rotation.y = base; h.add(m); root.add(h);
+    W.push({ h, m, r: q.r, base, dir: f === 'x' ? Math.sin(base) : -Math.cos(base), along: f === 'x' ? q.x : -q.z });   // dir: محور العجلة بالنسبة لاتجاه الدوران
+  }
+  const mx = Math.max(...W.map(w => w.along)), mn = Math.min(...W.map(w => w.along)); for (const w of W) w.front = w.along > mx - 0.05 && mx - mn > 0.4;
+  const v = { root, ch, W, f, wb: Math.max(0.6, mx - mn), init: false, x: 0, z: 0, yaw: 0, v: 0, a: 0, yr: 0, st: 0, p: 0, pv: 0, r: 0, rv: 0, moto: W.length < 3 }; RIG.veh.push(v); root.userData.veh = v; return root;
+}
+function vehUpdate(dt) {
+  if (dt < 1e-4) return; const L = rigLv(), cam = camera.position, far = L === 2 ? 130 : 85;
+  for (let i = RIG.veh.length - 1; i >= 0; i--) {
+    const c = RIG.veh[i], g = c.root; if (!g.parent) { if ((c.lost = (c.lost || 0) + dt) > 120) RIG.veh.splice(i, 1); c.init = false; continue; } c.lost = 0;
+    let vis = true; for (let p = g; p; p = p.parent) if (!p.visible) { vis = false; break; } if (!vis) { c.init = false; continue; }
+    g.updateWorldMatrix(true, false); const e = g.matrixWorld.elements, x = e[12], z = e[14]; if (Math.abs(x - cam.x) + Math.abs(z - cam.z) > far) { c.init = false; continue; }
+    const fx = c.f === 'x' ? e[0] : -e[8], fz = c.f === 'x' ? e[2] : -e[10], fl = Math.hypot(fx, fz) || 1, yaw = Math.atan2(-fz, fx); let ds = ((x - c.x) * fx + (z - c.z) * fz) / fl, dy = _wrap(yaw - c.yaw); if (!c.init || Math.abs(ds) > 4 || Math.abs(dy) > 1) { ds = 0; dy = 0; c.init = true; c.v = 0; c.a = 0; }
+    c.x = x; c.z = z; c.yaw = yaw; if (!L) continue;
+    const v = ds / dt, k = 1 - Math.exp(-10 * dt), pv = c.v; c.v += (v - c.v) * k; c.a += ((c.v - pv) / dt - c.a) * (1 - Math.exp(-8 * dt)); c.yr += (dy / dt - c.yr) * k;
+    if (Math.abs(ds) > 1e-5) for (const w of c.W) w.m.rotation.x = (w.m.rotation.x + ds / w.r * w.dir) % (Math.PI * 2);
+    const st = Math.abs(c.v) > 0.3 ? clamp(Math.atan(c.wb * c.yr / (Math.abs(c.v) < 1 ? Math.sign(c.v) : c.v)), -1, 1) * (c.moto ? 0.3 : 0.55) : 0; c.st += (st - c.st) * (1 - Math.exp(-9 * dt)); if (Math.abs(c.st - (c.st0 || 0)) > 0.002) { c.st0 = c.st; for (const w of c.W) if (w.front) w.h.rotation.y = w.base + c.st; }
+    if (!c.ch || c.moto) continue;
+    // زمبرك ومساعد: يرفع وشه وهو بيسرّع، وينزّله في الفرملة، ويميل في الدوران
+    const h = Math.min(dt, 0.04), tp = clamp(c.a * 0.008, -0.05, 0.035), tr = clamp(c.yr * c.v * 0.012, -0.055, 0.055); c.pv += ((tp - c.p) * 90 - c.pv * 11) * h; c.p += c.pv * h; c.rv += ((tr - c.r) * 80 - c.rv * 10) * h; c.r += c.rv * h;
+    const bm = Math.sin(c.x * 1.7 + c.z * 2.3) * 0.0035 * Math.min(1, Math.abs(c.v) / 8); if (Math.abs(c.p) + Math.abs(c.r) + Math.abs(bm) < 2e-4 && !c.on) continue; c.on = Math.abs(c.p) + Math.abs(c.r) > 2e-4;
+    if (c.f === 'x') c.ch.rotation.set(c.r, 0, c.p); else c.ch.rotation.set(c.p, 0, -c.r); c.ch.position.y = bm;
+  }
 }
 // ================= ناس حقيقيين (في نسخة الأبلكيشن بس) =================
 // موديلات MakeHuman (CC0) بهيكل Mixamo وحركات متسجلة من ممثلين؛ الملفات في فولدر human جنب اللعبة.
@@ -1991,10 +2346,10 @@ function rpNewInst(T) {
     }
     if (o.isBone) { if (o.name === 'mixamorigHead') head = o; else if (o.name === 'mixamorigLeftArm') armL = o; else if (o.name === 'mixamorigRightArm') armR = o; }
   });
-  const mixer = new THREE.AnimationMixer(root), idle = mixer.clipAction(T.clips.idle), walk = mixer.clipAction(T.clips.walk);
-  idle.play(); walk.play(); walk.setEffectiveWeight(0);
+  const mixer = new THREE.AnimationMixer(root), act = k => T.clips[k] ? mixer.clipAction(T.clips[k]) : null, idle = act('idle'), walk = act('walk'), run = act('run'), yes = act('agree'), no = act('headShake');
+  idle.play(); walk.play(); walk.setEffectiveWeight(0); if (run) { run.play(); run.setEffectiveWeight(0); }
   RP.made++;
-  return { T, root, mixer, idle, walk, tints, head, armL, armR, w: 0, sp: 0, last: null, acc: 0, flip: false };
+  return { T, root, mixer, idle, walk, run, yes, no, B: rpBones(root), tints, head, armL, armR, w: 0, r: 0, sp: 0, last: null, acc: 0, flip: false };
 }
 function rpTake(e) {
   let T = rpPickT(e); if (!T) return null;
@@ -2020,14 +2375,14 @@ function rpAttach(e) {
   it.root.position.set(0, 0, 0); it.root.rotation.set(0, 0, 0);
   e.obj.add(it.root); rpHideProc(e, true);
   it.idle.time = Math.random() * it.idle.getClip().duration; it.w = 0; it.idle.setEffectiveWeight(1); it.walk.setEffectiveWeight(0); it.last = null; it.sp = 0; it.acc = 0;
-  it.mixer.update(0.001);
+  if (rpBack) rpBack(it); it.r = 0; if (it.run) it.run.setEffectiveWeight(0); rpRigOn(e, it); it.mixer.update(0.001); if (it.B) rpKeep(it);
   e.inst = it; RP.active.push(e);
   return RP.made > fresh ? 2 : 1;
 }
 function rpDetach(e) {
   const it = e.inst; if (!it) return;
   if (it.root.parent) it.root.parent.remove(it.root);
-  rpHideProc(e, false);
+  rpRigOff(e, it); rpHideProc(e, false);
   if (!RP.free.has(it.T)) RP.free.set(it.T, []);
   RP.free.get(it.T).push(it);
   e.inst = null;
@@ -2083,11 +2438,24 @@ function rpAnimate(e, dt) {
   it.last.copy(_rpv);
   it.sp = it.sp * 0.85 + sp * 0.15;
   it.w += ((it.sp > 0.3 ? 1 : 0) - it.w) * Math.min(1, dt * 5);
-  it.walk.setEffectiveWeight(it.w); it.idle.setEffectiveWeight(1 - it.w);
+  if (it.B && rigLv()) { rpAnimRig(e, it, dt); return; }
+  if (it.snap) { rpBack(it); it.snap = null; it.root.position.y = 0; it.root.rotation.y = 0; }
+  it.walk.setEffectiveWeight(it.w); it.idle.setEffectiveWeight(1 - it.w); if (it.run) it.run.setEffectiveWeight(0);
   it.walk.timeScale = clamp(it.sp / (1.3 * it.root.scale.x), 0.5, 2.2);
   it.acc += dt;
   if (_rpv.distanceTo(camera.position) < 16 || (it.flip = !it.flip)) { it.mixer.update(it.acc); it.acc = 0; }   // البعيد بيتحدّث فريم آه وفريم لأ
   if (!e.baked) rpPose(e, it);
+}
+// نفس الحركات بس الخطوة على قد السرعة بالظبط (الرجل ماتتزحلقش)، ومعاها جري وإيماءات، وفوقها الـ Rig
+function rpAnimRig(e, it, dt) {
+  const P = rpPace(it), s = it.root.scale.x, vw = P.walk * s, vr = P.run * s; it.r += ((it.run && it.sp > vw * 1.55 ? 1 : 0) - it.r) * Math.min(1, dt * 5);
+  let g = 0; if (it.ges) { const q = it.ges; q.t += dt; g = Math.min(1, q.t * 4, Math.max(0, q.d - q.t) * 4) * (1 - it.w); if (q.t >= q.d) { q.a.stop(); it.ges = null; g = 0; } else q.a.setEffectiveWeight(g); }
+  // الخطوة القصيرة: المشي البطيء بيتخلط بالوقوف بدل ما يبقى سلو موشن
+  const k = it.sp / vw, amp = clamp(0.35 + k * 0.75, 0, 1); it.idle.setEffectiveWeight(Math.max(0, 1 - it.w * amp) * (1 - g)); it.walk.setEffectiveWeight(it.w * amp * (1 - it.r)); if (it.run) it.run.setEffectiveWeight(it.w * it.r);
+  it.walk.timeScale = clamp(k / amp, 0.35, 2.4); if (it.run) { it.run.timeScale = clamp(it.sp / vr, 0.6, 1.8); if (it.r < 0.02) it.run.time = it.walk.time / it.walk.getClip().duration * it.run.getClip().duration; }
+  it.acc += dt; rpBack(it);
+  if (_rpv.distanceTo(camera.position) < 16 || (it.flip = !it.flip)) { it.mixer.update(it.acc); it.acc = 0; } rpKeep(it);
+  rpRig(e, it, dt);
 }
 function rpUpdate(dt) {
   if (!RP.ready || !camera) return;
@@ -2104,15 +2472,15 @@ function rpKick() {
 }
 
 function makeCar(color) {
-  const g = new THREE.Group();
-  const part = (k, mat) => { const m = ssMesh(trafficGeo(color, k), mat); m.castShadow = true; g.add(m); return m; };
-  part('body', fleetMat());
+  const g = new THREE.Group(), ch = new THREE.Group(); g.add(ch);   // ch: الجسم على التعليق، والعجل على g
+  const part = (k, mat) => { const m = ssMesh(k === 'body' ? carBody(color, k) : trafficGeo(color, k), mat); m.castShadow = true; ch.add(m); return m; };
+  const bd = part('body', fleetMat());
   const head = new THREE.MeshLambertMaterial({ color: '#eeeeee', emissive: 0xfff6c8, emissiveIntensity: 0 });
   const tail = new THREE.MeshLambertMaterial({ color: '#801010', emissive: 0xff2020, emissiveIntensity: 0 });
   nightMats.push({ m: head, k: 1.5 }, { m: tail, k: 1 });
   part('head', head); part('tail', tail);
   const beam = addGlow(0, 0, 3.2, 0.6, 0xfff2c0); scene.remove(beam); beam.position.set(4.6, 0.04, 0); g.add(beam);
-  return g;
+  return vehRig(g, ch, bd, 'x');
 }
 
 // ---------- السما والنور ----------
@@ -2512,6 +2880,7 @@ function openPanel(title, sub, renderFn, opts = {}) {
   $('#overlay').hidden = false;
   rerender();
   $('#pClose').focus({ preventScroll: true });
+  if (camera && state) rigTalkNear();   // اللي قدامك بيتكلم بإيده وراسه
 }
 function rerender() {
   if (!panel) return;
@@ -2844,7 +3213,7 @@ function forSalePanel(p) {
 // ---------- الإعدادات ----------
 const SETTINGS_KEY = 'life-street-settings-v1';
 const settings = Object.assign(
-  { quality: isTouch ? 'medium' : 'high', sens: 1, joySide: 'left', minimap: true, timeSpeed: 2, realPeople: 'mid', instancing: true, subdiv: isTouch ? 1 : 2, bevel: isTouch ? 1 : 2, pbr: isTouch ? 1 : 2, clearcoat: true, rt: isTouch ? 1 : 2 },
+  { quality: isTouch ? 'medium' : 'high', sens: 1, joySide: 'left', minimap: true, timeSpeed: 2, realPeople: 'mid', instancing: true, subdiv: isTouch ? 1 : 2, bevel: isTouch ? 1 : 2, rig: isTouch ? 1 : 2, pbr: isTouch ? 1 : 2, clearcoat: true, rt: isTouch ? 1 : 2 },
   (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch (e) { return {}; } })()
 );
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {} }
@@ -2864,10 +3233,10 @@ function applySettings() {
     scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => { m.needsUpdate = true; }); });
   }
   resize();
-  ssRefresh(); bvRefresh(); pbrRefresh();
+  ssRefresh(); bvRefresh(); pbrRefresh(); rigRefresh();
   rpKick();
 }
-const GAME_VER = 92;   // رقم النسخة: بيظهر في الإعدادات وبيقولك لما اللعبة تتحدّث
+const GAME_VER = 93;   // رقم النسخة: بيظهر في الإعدادات وبيقولك لما اللعبة تتحدّث
 function openSettings() {
   if (panelOpen()) return;
   openPanel('الإعدادات', `ظبط اللعبة على جهازك · النسخة ${GAME_VER}`, body => {
@@ -2880,6 +3249,7 @@ function openSettings() {
       <div class="setting"><b>تجميع الرسم (Instancing)</b><small>الحاجات المتكررة (الناس، الصناديق، الكراتين، الأعمدة، الشجر…) بتترسم مع بعض مرة واحدة بدل مئات المرات، فاللعبة تبقى أخف وأسرع والشكل هو هو. لو شفت حاجة غريبة في الرسم اقفله.${INST.on ? ` شغال دلوقتي: ${INST.stat.members} حاجة في ${INST.stat.groups} مجموعة.` : ''}</small>${seg('instancing', [['true', 'شغال'], ['false', 'مقفول']])}</div>
       <div class="setting"><b>تنعيم المجسمات (Subdivision Surface)</b><small>العربيات والموتوسيكلات والمعدات والدبابات والطيارات والشجر والعفش بيبقوا ملفوفين وناعمين بدل المكعبات. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('subdiv', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
       <div class="setting"><b>شطف الحروف (Bevel)</b><small>حروف المباني والرفوف والكراتين والمكاتب والأبواب مشطوفة شطفة صغيرة بتمسك النور بدل الحروف الحادة. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('bevel', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
+      <div class="setting"><b>الهيكل والمفاصل (Rig)</b><small>الناس ليهم هيكل عظمي: الرجل بتثبت على الأرض، والركب والكوع والضهر بيتنوا، والراس بتبصلك لما تقرّب. وعجل العربيات بيلف ويوجّه والجسم بيميل على التعليق. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('rig', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
       <div class="setting"><b>خامات واقعية (PBR)</b><small>الدهان والإزاز والمعدن والرخام بيلمعوا ويعكسوا السما واللمبات، والخشب والمحارة والأسفلت ليهم ملمس. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('pbr', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
       <div class="setting"><b>ورنيش الدهان (Clear Coat)</b><small>طبقة ورنيش شفافة فوق دهان العربيات والخشب المدهون، بتعكس السما وعواميد النور بالليل. بتشتغل لما «خامات واقعية» تكون شغالة.</small>${seg('clearcoat', [['true', 'شغال'], ['false', 'مقفول']])}</div>
       ${rtSupported() ? `<div class="setting"><b>تتبّع الأشعة (Ray Tracing)</b><small>الإزاز والعربيات والبلاط اللامع بيعكسوا اللي حواليهم بجد: المباني والعربيات والناس وانت كمان. دي أتقل حاجة على الموبايل: لو قطّع اختار «مقفول». بتشتغل لما «خامات واقعية» تكون شغالة.</small>${seg('rt', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>` : ''}
@@ -3408,7 +3778,7 @@ function syncVehicles() {
   if (vehMeshes.bike) { setBikeBox(vehMeshes.bike, state.box); setBikeMotor(vehMeshes.bike, !!state.motor); }
   // عربيات المعرض
   for (const k of Object.keys(vehMeshes)) if (!VEHICLES[k] && !isFleet(k)) { scene.remove(vehMeshes[k]); delete vehMeshes[k]; }
-  for (const [k, v] of Object.entries(state.vehicles)) if (v && v.model && FLEET[v.model] && !vehMeshes[k]) { vehMeshes[k] = makeFleetMesh(v.model, v.color); scene.add(vehMeshes[k]); }
+  for (const [k, v] of Object.entries(state.vehicles)) if (v && v.model && FLEET[v.model] && !vehMeshes[k]) { vehMeshes[k] = makeFleetMesh(v.model, v.color, true); scene.add(vehMeshes[k]); }
 }
 let rideV = 0;
 function updateVehicles(dt) {
@@ -3536,18 +3906,18 @@ function makeCarton() {
 }
 // العربية قدامها ناحية +x زي باقي العربيات
 function makeTruck(lines = [['توريدات', 150, .36, '#c0392b'], ['مشروبات وحلويات · لكشك عم سيد', 64, .72]]) {
-  const g = new THREE.Group();
-  const part = (m, x, y, z) => { m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
-  part(ssMesh(truckGeo('#e5e5e5', '#f1ece0'), fleetMat()), 0, 0, 0);
+  const g = new THREE.Group(), ch = new THREE.Group(); g.add(ch);
+  const part = (m, x, y, z) => { m.position.set(x, y, z); m.castShadow = true; ch.add(m); return m; };
+  const bd = part(ssMesh(truckBody('#e5e5e5', '#f1ece0'), fleetMat()), 0, 0, 0);
   const sideTex = canvasTex(1024, 512, label('#f1ece0', '#24553a', lines));
   for (const [z, ry] of [[1.21, 0], [-1.21, Math.PI]]) {
     const pl = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 2.2), new THREE.MeshLambertMaterial({ map: sideTex }));
-    pl.position.set(-0.95, 1.8, z); pl.rotation.y = ry; g.add(pl);
+    pl.position.set(-0.95, 1.8, z); pl.rotation.y = ry; ch.add(pl);
   }
   const head = new THREE.MeshLambertMaterial({ color: '#eeeeee', emissive: 0xfff6c8, emissiveIntensity: 0 });
   nightMats.push({ m: head, k: 1.5 });
   part(ssMesh(ssKeep('truckhead', lv => lv ? partsGeo([ssEll(0.06, 0.11, 0.2, 3.51, 0.85, 0.82, '#fff', lv), ssEll(0.06, 0.11, 0.2, 3.51, 0.85, -0.82, '#fff', lv)]) : partsGeo([pB(0.06, 0.25, 0.4, 3.52, 0.9, 0.8, '#fff'), pB(0.06, 0.25, 0.4, 3.52, 0.9, -0.8, '#fff')])), head), 0, 0, 0);
-  return g;
+  return vehRig(g, ch, bd, 'x');
 }
 function buildDelivery() {
   truckMesh = makeTruck(); truckMesh.visible = false; scene.add(truckMesh);
@@ -5383,7 +5753,7 @@ function spawnCustomer(adId = null) {
   if (hasUp('copier') && Math.random() < 0.2) { c.print = true; c.pid = 'copy'; c.path.push(...routeTo({ x: 175, z: -1.0 }, { x: COPIER.x - 0.6 + rand(-0.3, 0.3), z: COPIER.z + 1.1 })); }
   else c.path.push(...routeTo({ x: 175, z: -1.0 }, { x: f.x + rand(-1.2, 1.2), z: f.z }));
   c.mesh = makePerson({ shirt: pick(SHIRTS), skin: pick(SKINS), hair: pick(['#2b1b10', '#111', '#5a3a1a', '#888']), pants: pick(['#2c3e50', '#3b3b3b', '#1f3a5f']), scarf: !!who.f && Math.random() < .7 });
-  c.bag = prodBox(c.pid); c.bag.scale.setScalar(0.5); c.bag.position.set(0.25, 0.95, 0.15); c.bag.visible = false; c.mesh.add(c.bag);
+  c.bag = prodBox(c.pid); c.bag.scale.setScalar(0.5); c.bag.position.set(0, -0.66, 0.06); c.bag.visible = false; c.mesh.userData.aR.add(c.bag);
   scene.add(c.mesh); custs.push(c);
 }
 function custDecide(c) {
@@ -6960,7 +7330,7 @@ function updateMarket(dt) {
   const want = near ? Math.min(12, Math.round(mkRate() / 3 * (mkOnDuty('cashier') ? 1 : 0.3))) : 0;
   while (mkVis.shoppers.length < want) {
     const m = makePerson({ shirt: pick(SHIRTS), skin: pick(SKINS), hair: pick(['#2b1b10', '#111', '#5a3a1a', '#888']), pants: pick(['#2c3e50', '#3b3b3b', '#1f3a5f']), scarf: Math.random() < 0.45 });
-    const bk = boxMesh(0.35, 0.2, 0.25, M('#c0392b')); bk.position.set(0.3, 0.85, 0.1); m.add(bk);
+    const bk = boxMesh(0.35, 0.2, 0.25, M('#c0392b')); bk.position.set(0.02, -0.72, 0.05); m.userData.aR.add(bk);
     const o = { mesh: m, x: rand(120, 124), z: pick([-2.1, -4.2, -6.4]), wait: rand(0, 2), ph: 0 }; m.position.set(o.x, 0.17, o.z); scene.add(m); mkVis.shoppers.push(o);
   }
   while (mkVis.shoppers.length > want) scene.remove(mkVis.shoppers.pop().mesh);
@@ -7823,13 +8193,13 @@ function mergeBoxes(list) {
 // ناس الشارع: نسخة خفيفة (7 أجزاء بس) عشان الزحمة ماتتقلش على الموبايل
 let CNP = null;
 function cnPerson(shirt, skin, pants) {
-  CNP = CNP || { leg: new THREE.BoxGeometry(0.16, 0.85, 0.18).translate(0, -0.42, 0), arm: new THREE.BoxGeometry(0.11, 0.6, 0.12).translate(0, -0.3, 0), body: new THREE.BoxGeometry(0.44, 0.64, 0.26), head: new THREE.SphereGeometry(0.14, 10, 8), hair: new THREE.SphereGeometry(0.15, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5) };
-  const g = new THREE.Group(), part = (geo, mat, x, y) => { const m = typeof geo === 'string' ? ssMesh(cnpGeo(geo), mat) : new THREE.Mesh(geo, mat); m.position.set(x, y, 0); g.add(m); return m; };
-  const lL = part('leg', MW(pants, 'cloth'), -0.1, 0.88), lR = part('leg', MW(pants, 'cloth'), 0.1, 0.88);
-  part('body', MW(shirt, 'cloth'), 0, 1.2);
-  const aL = part('arm', MW(shirt, 'cloth'), -0.29, 1.48), aR = part('arm', MW(shirt, 'cloth'), 0.29, 1.48);
-  part(CNP.head, MW(skin, 'cloth'), 0, 1.68); part(CNP.hair, MW('#111', 'cloth'), 0, 1.71);
-  g.userData = { lL, lR, aL, aR };
+  CNP = CNP || { thigh: new THREE.BoxGeometry(0.16, 0.46, 0.18).translate(0, -0.22, 0), shin: new THREE.BoxGeometry(0.15, 0.4, 0.17).translate(0, -0.645, 0), upper: new THREE.BoxGeometry(0.11, 0.33, 0.12).translate(0, -0.165, 0), fore: new THREE.BoxGeometry(0.1, 0.27, 0.11).translate(0, -0.465, 0), body: new THREE.BoxGeometry(0.44, 0.64, 0.26), head: new THREE.SphereGeometry(0.14, 10, 8), hair: new THREE.SphereGeometry(0.15, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5) };
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body); const rig = rigMake(g, body, 0.27, { noSkin: true }), B = rig.b;
+  const part = (n, geo, mat, x, y) => { const m = typeof geo === 'string' ? ssMesh(cnpGeo(geo), mat) : new THREE.Mesh(geo, mat); m.position.set(x, y, 0); m.__rigp = true; B[n].add(m); rig.parts.push(m); return m; };
+  const cp = MW(pants, 'cloth'), cs = MW(shirt, 'cloth');
+  for (const i of [0, 1]) { const s = i ? 1 : -1; part('thigh' + i, 'thigh', cp, s * 0.005, -0.04); part('shin' + i, 'shin', cp, s * 0.005, 0.41); part('arm' + i, 'upper', cs, 0, 0.05); part('fore' + i, 'fore', cs, 0, 0.35); }
+  part('spine', 'body', cs, 0, 0.18); part('head', CNP.head, MW(skin, 'cloth'), 0, 0.12); part('head', CNP.hair, MW('#111', 'cloth'), 0, 0.15);
+  rigFlat(rig); g.userData = { lL: rig.c[0], lR: rig.c[1], aL: rig.c[2], aR: rig.c[3], head: B.head, rig };
   return g;
 }
 function cnChimney(x, z, h) {
@@ -7838,8 +8208,9 @@ function cnChimney(x, z, h) {
   for (let i = 0; i < 4; i++) { const s = new THREE.Sprite(smat); s.scale.setScalar(3); s.userData = { x: CX + x, z: CZ + z, y0: h, k: i / 4 }; cnVis.group.add(s); cnVis.smoke.push(s); }
 }
 // عربية خفيفة: رسمة واحدة
-function cnCar(color) { const m = ssMesh(trafficGeo(color, 'all'), fleetMat()); m.castShadow = true; return m; }
-function cnTruck(color = pick(['#c0392b', '#1f5fa8', '#16a085', '#f4b81c'])) { const m = ssMesh(truckGeo('#e8e8e4', color), fleetMat()); m.castShadow = true; return m; }
+const vehOne = (geo, f) => { const g = new THREE.Group(), m = ssMesh(geo, fleetMat()); m.castShadow = true; g.add(m); return vehRig(g, m, m, f); };
+function cnCar(color) { return vehOne(carBody(color, 'all'), 'x'); }
+function cnTruck(color = pick(['#c0392b', '#1f5fa8', '#16a085', '#f4b81c'])) { return vehOne(truckBody('#e8e8e4', color), 'x'); }
 function buildPort() {
   // الرصيف والمية
   cA(boxMesh(340, 0.6, 24, M('#8f8a80')), 160, 0.3, 186, false);
@@ -8493,7 +8864,7 @@ const vdef = k => VEHICLES[k] || (state.vehicles[k] && FLEET[state.vehicles[k].m
 const isFleet = k => !!(state.vehicles[k] && state.vehicles[k].model);
 // قطع الشكل: كله بيتجمع في رسمة واحدة لكل عربية (لون في كل نقطة) عشان الموبايل
 const pB = (w, h, d, x, y, z, c, rx = 0) => { if (SSL) return ssPartB(w, h, d, x, y, z, c, rx); const g = new THREE.BoxGeometry(w, h, d), fx = q => { if (rx) q.rotateX(rx); q.translate(x, y, z); }; bvPart(g, w, h, d, fx); fx(g); return { g, c }; };
-const pC = (r, len, x, y, z, c, axis = 'x', seg = 14) => { if (SSL) return ssPartC(r, len, x, y, z, c, axis, seg); const g = new THREE.CylinderGeometry(r, r, len, seg); if (axis === 'x') g.rotateZ(Math.PI / 2); else if (axis === 'z') g.rotateX(Math.PI / 2); g.translate(x, y, z); return { g, c }; };
+const pC = (r, len, x, y, z, c, axis = 'x', seg = 14) => { if (VW && c === TIRE && r > 0.18 && (axis === 'x' || (VW.z && axis === 'z'))) { VW.push({ x, y, z, r, w: len, a: axis }); return null; } if (SSL) return ssPartC(r, len, x, y, z, c, axis, seg); const g = new THREE.CylinderGeometry(r, r, len, seg); if (axis === 'x') g.rotateZ(Math.PI / 2); else if (axis === 'z') g.rotateX(Math.PI / 2); g.translate(x, y, z); return { g, c }; };
 // إزاز بيتشاف من برا بس (من جوه الكابينة بتشوف من خلاله)
 const pP = (w, h, x, y, z, c, ry) => { const g = new THREE.PlaneGeometry(w, h); g.rotateY(ry); g.translate(x, y, z); return { g, c }; };
 let FLEET_MAT = null;
@@ -8557,8 +8928,10 @@ const FLEET_BODY = {
   trike: c => { const P = []; P.push(pB(0.4, 0.45, 1.2, 0, 0.7, -0.2, c)); P.push(pB(0.75, 0.05, 0.05, 0, 1.15, -0.75, '#222')); P.push(pB(1.3, 0.12, 1.6, 0, 0.75, 1.3, c)); for (const s of [-1, 1]) P.push(pB(0.06, 0.45, 1.6, s * 0.62, 1.0, 1.3, c)); P.push(pB(1.3, 0.45, 0.06, 0, 1.0, 2.1, c)); P.push(pC(0.3, 0.12, 0, 0.3, -0.9, TIRE)); wheels(P, 1.3, 0.3, [1.4], 0.3, 0.14); return P; },
 };
 const fleetDimsCache = {};
-function makeFleetMesh(model, color) {
-  const c = color || FLEET[model].color, m = ssMesh(ssKeep('fleet' + model + c, lv => ssBuild(lv, () => partsGeo((lv && FLEET_SS[model] || FLEET_BODY[model])(c)))), fleetMat()); m.castShadow = true;
+function makeFleetMesh(model, color, live) {   // live: عربيتك انت (عجلها بيلف). المعروض في المعرض قطعة واحدة
+  const c = color || FLEET[model].color, mk = lv => ssBuild(lv, () => partsGeo((lv && FLEET_SS[model] || FLEET_BODY[model])(c)));
+  if (live) { const g = vehOne(ssKeep('fleetW' + model + c, lv => vehBody(() => mk(lv))), '-z'); g.userData.wheels = []; g.userData.r = 0.3; return g; }
+  const m = ssMesh(ssKeep('fleet' + model + c, mk), fleetMat()); m.castShadow = true;
   m.userData = { wheels: [], r: 0.3 };
   return m;
 }
@@ -9678,7 +10051,7 @@ function conRefresh(n) {
       for (let i = 0; i < cnt; i++) {
         const m = makePerson({ shirt: ['#e67e22', '#f4b81c', '#2e86c1', '#7f8c8d'][i % 4], skin: pick(SKINS), hair: '#111', pants: '#3b3f45' });
         HAT_G = HAT_G || new THREE.SphereGeometry(0.17, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
-        const hat = new THREE.Mesh(HAT_G, M(i % 3 ? '#f4b81c' : '#ecf0f1')); hat.position.set(0, 1.79, 0); m.children[0].add(hat);
+        const hat = new THREE.Mesh(HAT_G, M(i % 3 ? '#f4b81c' : '#ecf0f1')); hat.position.set(0, 0.23, 0); m.userData.head.add(hat);
         const onTop = i % 2 === 0 && fl > 0 && p.si < p.stages.findIndex(x => x.id === 'bricks') + 1;
         const x = R.x - R.w / 2 + 2 + ((i * 7.3) % Math.max(1, R.w - 4)), z = onTop ? R.z - R.d / 2 + 2 + ((i * 5.1) % Math.max(1, R.d - 4)) : R.z + f * (R.d / 2 + 2.5 + (i % 3));
         m.position.set(x, onTop ? 0.8 + fl * BTYPES[p.type].fh : 0, z); m.rotation.y = (i * 1.7) % 6.28;
@@ -9703,7 +10076,7 @@ function conAnimate(dt) {
     const du = o.tu - o.u, dv = o.tv - o.v, d = Math.hypot(du, dv);
     if (d < 0.1) { o.w = rand(1.5, 6); o.tu = rand(-o.au, o.au); o.tv = rand(-o.av, o.av); if (Math.abs(o.tu) < 2.6 && Math.abs(o.tv) < 2.6) o.tv = 3.2 * Math.sign(o.tv || 1); continue; }
     const st = Math.min(d, 1.1 * dt); o.u += du / d * st; o.v += dv / d * st; o.ph += dt * 7;
-    o.m.position.set(o.R.x + o.u, 0.06 + Math.abs(Math.sin(o.ph)) * 0.035, o.R.z + o.f * o.v); o.m.rotation.y = Math.atan2(du, o.f * dv);
+    o.m.position.set(o.R.x + o.u, 0.06, o.R.z + o.f * o.v); o.m.rotation.y = Math.atan2(du, o.f * dv);
   }
   for (const c of conCranes) c.piv.rotation.y += dt * 0.12;
   for (const w of conWorkers) {
@@ -10278,15 +10651,9 @@ function cnsSyncStaff() {
   }
 }
 const W2 = () => cnsBox().x1 - cnsBox().x0;
-function bakePerson(g) {
-  g.updateMatrixWorld(true);
-  const inv = new THREE.Matrix4().copy(g.matrixWorld).invert(), parts = [];
-  g.traverse(o => { if (o.isMesh && o.geometry && o.visible) { const geo = o.geometry.clone(); geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)); parts.push({ g: geo, c: geo.attributes.color ? null : o.material && o.material.color ? '#' + o.material.color.getHexString() : '#888888' }); } });
-  const m = mergeGeos(parts); m.castShadow = false;
-  const e = g.userData.rpE; if (e) { e.dead = true; rpRegister(m, e.spec, true); }
-  return m;
-}
-const dropMesh = m => { scene.remove(m); if (m.geometry) m.geometry.dispose(); };
+// زباين المول والمحل: كانوا قطعة واحدة بتتزحلق، دلوقتي بيمشوا على رجليهم (الهيكل بيقرا الحركة لوحده)
+function bakePerson(g) { g.userData.rig.auto = true; g.traverse(o => { if (o.isMesh) o.castShadow = false; }); return g; }
+const dropMesh = m => { scene.remove(m); if (m.userData && m.userData.rig) rigFree(m); else if (m.geometry) m.geometry.dispose(); };
 function cnsAnimate(dt) {
   if (!cnsVis.built || !state.cns) return;
   const near = inMall() && Math.abs(state.player.x - (cnsBox().x0 + cnsBox().x1) / 2) < 45, h = hourNow(), sh = cnsShiftAt(h), B = cnsBox();
@@ -10296,7 +10663,7 @@ function cnsAnimate(dt) {
       const d = Math.hypot(o.tx - o.x, o.tz - o.z);
       if (d < 0.1) { o.tx = rand(B.x0 + 2, B.x0 + 14); o.tz = o.kind === 'stock' ? B.z1 - 1.4 : rand(B.z0 + 3.3, B.z0 + 9); }
       else { const s = Math.min(d, 0.9 * dt); o.x += (o.tx - o.x) / d * s; o.z += (o.tz - o.z) / d * s; o.m.rotation.y = Math.atan2(o.tx - o.x, o.tz - o.z); o.ph += dt * 7; }
-      o.m.position.set(o.x, 0.04 + (d >= 0.1 ? Math.abs(Math.sin(o.ph)) * 0.035 : 0), o.z);
+      o.m.position.set(o.x, 0.04, o.z);
     }
   }
   // زباين بيتفرجوا
@@ -10308,7 +10675,7 @@ function cnsAnimate(dt) {
     const d = Math.hypot(o.tx - o.x, o.tz - o.z);
     if (d < 0.1) { o.w = rand(2, 6); const t = Math.random(); if (t < 0.25) { o.tx = rand(B.x1 - 7, B.x1 - 2.5); o.tz = B.z0 + 1.4; } else { o.tx = rand(B.x0 + 2, B.x0 + 14); o.tz = rand(B.z0 + 3.4, B.z0 + 8.8); } o.m.rotation.y = Math.PI; }
     else { const s = Math.min(d, 1.1 * dt); o.x += (o.tx - o.x) / d * s; o.z += (o.tz - o.z) / d * s; o.m.rotation.y = Math.atan2(o.tx - o.x, o.tz - o.z); o.ph += dt * 7; }
-    o.m.position.set(o.x, 0.04 + (d >= 0.1 && o.w <= 0 ? Math.abs(Math.sin(o.ph)) * 0.035 : 0), o.z);
+    o.m.position.set(o.x, 0.04, o.z);
   }
   cnsVis.scrT -= dt; if (near && cnsVis.scrT <= 0) { cnsVis.scrT = 4; cnsDrawScreen(); }
 }
@@ -12692,7 +13059,8 @@ const MIL_BODY = {
 };
 const milVis = { base: null, fac: [], units: {}, troops: [], built: false, key: '', parade: 0, rotors: [] };
 function milUnitMesh(t) {
-  const m = ssMesh(ssKeep('mil' + t, lv => ssBuild(lv, () => partsGeo((lv && MIL_SS[t] || MIL_BODY[t])()))), fleetMat()); m.castShadow = true;
+  const mk = lv => ssBuild(lv, () => partsGeo((lv && MIL_SS[t] || MIL_BODY[t])())); if (t === 'jeep' || t === 'apc' || t === 'mlrs') return vehOne(ssKeep('milW' + t, lv => vehBody(() => mk(lv))), '-z');
+  const m = ssMesh(ssKeep('mil' + t, mk), fleetMat()); m.castShadow = true;
   if (MIL_UNITS[t].cat === 'heli') { const rot = new THREE.Mesh(new THREE.BoxGeometry(12, 0.06, 0.4), M('#1b1b1b')), rot2 = rot.clone(); rot2.rotation.y = Math.PI / 2; const g = new THREE.Group(); g.add(rot, rot2); g.position.set(0, t === 'theli' ? 3.5 : 3.1, 0); m.add(g); m.userData.rotor = g; }
   return m;
 }
@@ -12770,7 +13138,7 @@ function milRefresh3D() {
   while (milVis.troops.length < want) {
     const i = milVis.troops.length, m = makePerson({ shirt: CAMO, pants: CAMO2, skin: pick(SKINS), hair: '#111', shoe: '#1b1b1b', style: 'short', noReal: true });
     const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.135, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), M(DARKM)); helmet.position.set(0, 0.16, 0); m.userData.head.add(helmet);
-    const gun = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.8), M('#1b1b1b')); gun.position.set(0, -0.3, 0.2); m.userData.aR.add(gun);
+    const gun = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.8), M('#1b1b1b')); gun.position.set(0, -0.62, 0.1); gun.rotation.x = 0.54; m.userData.aR.add(gun);
     scene.add(m); milVis.troops.push({ m, i, ph: rand(0, 6) });
   }
 }
@@ -14380,7 +14748,7 @@ function ssCarParts(o, c, lv, lights = true) {
   { const q = [[K.cowl - 0.03, K.top + 0.012, 0.66], [K.cowl + 0.3, K.top - 0.01, 0.8], [K.cowl + 0.45, K.top - 0.07, 0.84], [K.rb + 0.02, K.top - 0.07, 0.84]], v = [], x = [], u = new THREE.BufferGeometry();
     q.forEach(([z, y, w], i) => { v.push(-K.hw * w, y, z, K.hw * w, y, z); if (i) { const a = i * 2 - 2; x.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); } });
     u.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); u.setIndex(x); u.computeVertexNormals(); P.push({ g: u, c: '#08090b' }); }
-  for (const [i, w] of K.wz.entries()) for (const s of [-1, 1]) { const g = ssWheel(o.wr, 0.24, lv); if (s < 0) g.rotateY(Math.PI); P.push({ g: put(g, s * (K.hw - 0.13), o.wr, w), c: null }); }
+  for (const [i, w] of K.wz.entries()) for (const s of [-1, 1]) { if (VW) { VW.push({ x: s * (K.hw - 0.13), y: o.wr, z: w, r: o.wr, w: 0.24, a: 'x' }); continue; } const g = ssWheel(o.wr, 0.24, lv); if (s < 0) g.rotateY(Math.PI); P.push({ g: put(g, s * (K.hw - 0.13), o.wr, w), c: null }); }
   const yl = o.h0 + o.bh * 0.62, xl = K.hw - 0.33;
   for (const s of [-1, 1]) {
     const f = ssZAt(hull, s * xl, yl, -1), r = ssZAt(hull, s * xl, yl + 0.03, 1);
@@ -14550,7 +14918,7 @@ const _ssC = new Map();
 function ssKeep(key, mk) { return lv => { const k = key + '@' + lv; let g = _ssC.get(k); if (!g) { g = mk(lv); g.__keep = true; _ssC.set(k, g); } return g; }; }
 const ssPlain = g => { g.deleteAttribute('color'); return g; };
 const fleetMat = () => { if (!FLEET_MAT) FLEET_MAT = new THREE.MeshLambertMaterial({ vertexColors: true }); return FLEET_MAT; };
-const partsGeo = P => { fleetMat(); return mergeGeos(P, 'veh').geometry; };
+const partsGeo = P => { fleetMat(); return mergeGeos(P.filter(Boolean), 'veh').geometry; };
 // صندوق ناعم بدل boxMesh (عفش، كنب، دكك…)
 const ssSoft = (w, h, d, mat, r) => ssMesh(ssKeep('box' + [w, h, d, r], lv => { if (!lv) return new THREE.BoxGeometry(w, h, d); const g = ssBox(w, h, d, r || clamp(Math.min(w, h, d) * 0.22, 0.008, 0.06), Math.min(w, h, d) < 0.12 ? 1 : lv); if (g.attributes.color) ssPlain(g); return g; }), mat);
 // مخدة / شلتة: منفوخة من النص ورفيعة من الحروف
@@ -14583,20 +14951,22 @@ function ssTraffic(color, part, lv) {
   const { P, L } = ssBuild(lv, () => ssCarParts(TRAFFIC, color, lv, false));
   if (color === '#f4b81c') P.push({ g: ssChamfer(0.62, 0.17, 0.24, 0.05).translate(0, 1.79, 0.3), c: '#ffffff' });
   const g = partsGeo(part === 'body' ? P : part === 'head' ? L.head : part === 'tail' ? L.tail : [...P, ...L.head, ...L.tail]);
-  return g.rotateY(-Math.PI / 2);
+  return vehTurn(g);
 }
+const carBody = (color, part) => ssKeep('carW' + color + part, lv => vehBody(() => ssTraffic(color, part, lv), !lv));   // من غير العجل (العجل لوحده بيلف)
 const trafficGeo = (color, part) => ssKeep('car' + color + part, lv => ssTraffic(color, part, lv));
 // عربية النقل (التوريدات / عم حمدي / الصين)
-const truckGeo = (body, box, L = 7) => ssKeep('truck' + body + box, lv => ssBuild(lv, () => {
+const truckMk = (body, box) => lv => ssBuild(lv, () => {
   const P = [];
   if (lv) P.push(...ssCab(2.3, 0.4, 1.85, 1.9, -2.55, body, lv, false)); else P.push(pB(2.3, 1.9, 1.9, 0, 1.3, -2.55, body), pB(2.0, 0.8, 0.05, 0, 1.65, -3.51, '#1e2a36'), pB(0.04, 0.7, 1.0, 1.16, 1.7, -2.7, '#1e2a36'), pB(0.04, 0.7, 1.0, -1.16, 1.7, -2.7, '#1e2a36'));
   P.push(pB(2.4, 2.6, 5.0, 0, 1.75, 0.95, box), pB(2.2, 0.3, 7.0, 0, 0.55, 0, '#333333'), pB(2.2, 2.4, 0.04, 0, 1.75, 3.47, '#3a3020'));
   for (const z of [-2.4, 1.9, 2.9]) for (const s of [-1, 1]) P.push(pC(0.45, 0.3, s * 1.05, 0.45, z, TIRE));
-  return partsGeo(P).rotateY(-Math.PI / 2);
-}));
+  return vehTurn(partsGeo(P));
+});
+const truckGeo = (body, box) => ssKeep('truck' + body + box, truckMk(body, box)), truckBody = (body, box) => ssKeep('truckW' + body + box, lv => vehBody(() => truckMk(body, box)(lv)));
 // ناس الصين: أطراف وجسم ملفوفين بدل المكعبات
-const CNP_ST = { leg: [[-0.85, 0.02, 0.06, 0.1], [-0.8, 0.03, 0.065, 0.12], [-0.72, 0.0, 0.052, 0.062], [-0.45, 0, 0.062, 0.07], [-0.2, 0, 0.08, 0.09], [0.01, 0, 0.08, 0.09]],
-  arm: [[-0.62, 0.015, 0.025, 0.035], [-0.55, 0.01, 0.042, 0.05], [-0.46, 0, 0.034, 0.04], [-0.25, 0, 0.044, 0.05], [-0.05, 0, 0.056, 0.062], [0.02, 0, 0.04, 0.05]],
+const CNP_ST = { shin: [[-0.85, 0.02, 0.06, 0.1], [-0.8, 0.03, 0.065, 0.12], [-0.72, 0.0, 0.052, 0.062], [-0.5, 0, 0.061, 0.069], [-0.4, 0, 0.06, 0.066]], thigh: [[-0.47, 0, 0.056, 0.062], [-0.42, 0, 0.064, 0.072], [-0.2, 0, 0.08, 0.09], [0.01, 0, 0.08, 0.09]],
+  fore: [[-0.62, 0.015, 0.025, 0.035], [-0.55, 0.01, 0.042, 0.05], [-0.46, 0, 0.034, 0.04], [-0.3, 0, 0.0425, 0.048], [-0.265, 0, 0.042, 0.047]], upper: [[-0.335, 0, 0.041, 0.046], [-0.3, 0, 0.043, 0.049], [-0.05, 0, 0.056, 0.062], [0.02, 0, 0.04, 0.05]],
   body: [[-0.34, 0, 0.15, 0.11], [-0.26, 0, 0.168, 0.128], [-0.06, 0, 0.15, 0.108], [0.14, 0.005, 0.19, 0.125], [0.27, 0, 0.205, 0.11], [0.34, 0, 0.11, 0.075], [0.4, 0, 0.055, 0.055]] };
 const cnpGeo = k => ssKeep('cnp' + k, lv => { if (!lv) return CNP[k]; const g = ssGeo(ssTube(CNP_ST[k].map(([z, y, a, b]) => [z, -y, a, b]), 8), ['#fff'], 1); g.rotateX(-Math.PI / 2); return ssPlain(g); });
 // موتوسيكل عم صابر: الجسم كله رسمة واحدة
@@ -14946,7 +15316,7 @@ function frame(t) {
   updateWorld(dt);
   updateSky();
   updateCamera(); pbrTick();
-  rpUpdate(dt);
+  rigUpdate(dt); rpUpdate(dt);
   if (!(LLM.busy && panelOpen())) {
     scene.updateMatrixWorld(); instTick(); rtTick();   // التجميع بيقرا المصفوفات اللي لسه متحسبة، والرسم مش هيحسبها تاني
     scene.autoUpdate = false; renderer.render(scene, camera); scene.autoUpdate = true;
