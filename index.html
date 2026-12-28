@@ -1097,17 +1097,17 @@ function buildLamp(l) {
   addGlow(l.x, l.z + side * 1.3, 6, 0.8);
 }
 function buildTree(t) {
-  add(new THREE.Mesh(new THREE.CylinderGeometry(0.16 * t.s, 0.22 * t.s, 2.4 * t.s, 7), M('#6b4a2b')), t.x, 1.2 * t.s, t.z);
-  const leaf = new THREE.MeshLambertMaterial({ color: '#3f7a3a', flatShading: true });
-  const c = add(new THREE.Mesh(new THREE.IcosahedronGeometry(1.7 * t.s, 1), leaf), t.x, 3.3 * t.s, t.z);
+  const n = Math.round(Math.abs(t.x));
+  add(ssTrunk(t.s, M('#6b4a2b')), t.x, 1.2 * t.s, t.z);
+  const c = add(ssCrown(1.7 * t.s, n, new THREE.MeshLambertMaterial({ color: '#3f7a3a' })), t.x, 3.3 * t.s, t.z);
   c.scale.y = 0.9;
-  add(new THREE.Mesh(new THREE.IcosahedronGeometry(1.1 * t.s, 1), new THREE.MeshLambertMaterial({ color: '#4f9447', flatShading: true })), t.x - 0.5, 4.1 * t.s, t.z + 0.4);
+  add(ssCrown(1.1 * t.s, n + 1, new THREE.MeshLambertMaterial({ color: '#4f9447' })), t.x - 0.5, 4.1 * t.s, t.z + 0.4);
 }
 function buildBench(b) {
   const wood = M('#7a5230'), iron = M('#333');
-  add(boxMesh(2, 0.08, 0.5, wood), b.x, 0.5, b.z);
-  add(boxMesh(2, 0.45, 0.06, wood), b.x, 0.8, b.z + 0.25);
-  for (const dx of [-0.85, 0.85]) add(boxMesh(0.08, 0.5, 0.5, iron), b.x + dx, 0.25, b.z);
+  add(ssSoft(2, 0.08, 0.5, wood), b.x, 0.5, b.z);
+  add(ssSoft(2, 0.45, 0.06, wood), b.x, 0.8, b.z + 0.25);
+  for (const dx of [-0.85, 0.85]) add(ssSoft(0.08, 0.5, 0.5, iron), b.x + dx, 0.25, b.z);
 }
 
 // شكل الناس: أطراف مدوّرة، وش بعينين وحواجب، إيدين وجزم، وتسريحات مختلفة (وطرحة/فستان للستات)
@@ -1546,17 +1546,12 @@ function rpKick() {
 
 function makeCar(color) {
   const g = new THREE.Group();
-  const part = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
-  part(new THREE.BoxGeometry(4.2, 0.75, 1.85), M(color), 0, 0.62, 0);
-  part(new THREE.BoxGeometry(2.2, 0.62, 1.7), M('#1e2a36'), -0.25, 1.3, 0);
-  part(new THREE.BoxGeometry(2.0, 0.08, 1.6), M(color), -0.25, 1.64, 0);
-  if (color === '#f4b81c') part(new THREE.BoxGeometry(0.6, 0.2, 0.3), M('#ffffff'), -0.25, 1.78, 0);
-  const wheel = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 14); wheel.rotateX(Math.PI / 2);
-  for (const [wx, wz] of [[1.35, 0.85], [1.35, -0.85], [-1.35, 0.85], [-1.35, -0.85]]) part(wheel, M('#151515'), wx, 0.34, wz);
+  const part = (k, mat) => { const m = ssMesh(trafficGeo(color, k), mat); m.castShadow = true; g.add(m); return m; };
+  part('body', fleetMat());
   const head = new THREE.MeshLambertMaterial({ color: '#eeeeee', emissive: 0xfff6c8, emissiveIntensity: 0 });
   const tail = new THREE.MeshLambertMaterial({ color: '#801010', emissive: 0xff2020, emissiveIntensity: 0 });
   nightMats.push({ m: head, k: 1.5 }, { m: tail, k: 1 });
-  for (const z of [0.62, -0.62]) { part(new THREE.BoxGeometry(0.06, 0.18, 0.36), head, 2.11, 0.7, z); part(new THREE.BoxGeometry(0.06, 0.16, 0.36), tail, -2.11, 0.7, z); }
+  part('head', head); part('tail', tail);
   const beam = addGlow(0, 0, 3.2, 0.6, 0xfff2c0); scene.remove(beam); beam.position.set(4.6, 0.04, 0); g.add(beam);
   return g;
 }
@@ -2290,7 +2285,7 @@ function forSalePanel(p) {
 // ---------- الإعدادات ----------
 const SETTINGS_KEY = 'life-street-settings-v1';
 const settings = Object.assign(
-  { quality: isTouch ? 'medium' : 'high', sens: 1, joySide: 'left', minimap: true, timeSpeed: 2, realPeople: 'mid', instancing: true },
+  { quality: isTouch ? 'medium' : 'high', sens: 1, joySide: 'left', minimap: true, timeSpeed: 2, realPeople: 'mid', instancing: true, subdiv: isTouch ? 1 : 2 },
   (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch (e) { return {}; } })()
 );
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {} }
@@ -2310,9 +2305,10 @@ function applySettings() {
     scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => { m.needsUpdate = true; }); });
   }
   resize();
+  ssRefresh();
   rpKick();
 }
-const GAME_VER = 87;   // رقم النسخة: بيظهر في الإعدادات وبيقولك لما اللعبة تتحدّث
+const GAME_VER = 88;   // رقم النسخة: بيظهر في الإعدادات وبيقولك لما اللعبة تتحدّث
 function openSettings() {
   if (panelOpen()) return;
   openPanel('الإعدادات', `ظبط اللعبة على جهازك · النسخة ${GAME_VER}`, body => {
@@ -2323,6 +2319,7 @@ function openSettings() {
         <div class="range"><input id="sens" type="range" min="0.4" max="2.5" step="0.1" value="${settings.sens}"><output id="sensOut">${settings.sens.toFixed(1)}×</output></div></div>
       <div class="setting"><b>مكان الجويستيك</b><small>الإيد اللي بتمشي بيها على الموبايل. زراير «ادخل» و«اركب» بتروح الناحية التانية.</small>${seg('joySide', [['left', 'شمال'], ['right', 'يمين']])}</div>
       <div class="setting"><b>تجميع الرسم (Instancing)</b><small>الحاجات المتكررة (الناس، الصناديق، الكراتين، الأعمدة، الشجر…) بتترسم مع بعض مرة واحدة بدل مئات المرات، فاللعبة تبقى أخف وأسرع والشكل هو هو. لو شفت حاجة غريبة في الرسم اقفله.${INST.on ? ` شغال دلوقتي: ${INST.stat.members} حاجة في ${INST.stat.groups} مجموعة.` : ''}</small>${seg('instancing', [['true', 'شغال'], ['false', 'مقفول']])}</div>
+      <div class="setting"><b>تنعيم المجسمات (Subdivision Surface)</b><small>العربيات والموتوسيكلات والمعدات والدبابات والطيارات والشجر والعفش بيبقوا ملفوفين وناعمين بدل المكعبات. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('subdiv', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
       <div class="setting"><b>سرعة الوقت</b><small>كل ثانية حقيقية بكام دقيقة في اللعبة.</small>${seg('timeSpeed', [[1, 'بطيء'], [2, 'عادي'], [4, 'سريع']])}</div>
       <div class="setting"><b>الخريطة الصغيرة</b>${seg('minimap', [['true', 'ظاهرة'], ['false', 'مخفية']])}</div>
       ${mindSettingsHTML()}
@@ -2455,7 +2452,7 @@ function buildBankInterior() {
   // كراسي الانتظار
   for (const row of [1.2, 3]) for (const i of [-2, -1, 1, 2]) {
     const x = cx + i * 1.2;
-    add(boxMesh(1, 0.1, 0.5, green), x, 0.48, cz + row); add(boxMesh(1, 0.6, 0.08, green), x, 0.8, cz + row + 0.25); add(boxMesh(0.08, 0.45, 0.4, M('#555')), x, 0.22, cz + row);
+    add(ssSoft(1, 0.1, 0.5, green), x, 0.48, cz + row); add(ssSoft(1, 0.6, 0.08, green), x, 0.8, cz + row + 0.25); add(ssSoft(0.08, 0.45, 0.4, M('#555')), x, 0.22, cz + row);
     OBST.push({ x, z: cz + row, r: 0.55 });
   }
   // شاشة الدور
@@ -2466,7 +2463,7 @@ function buildBankInterior() {
   OBST.push({ x: cx + hw - 0.5, z: cz + 2, r: 0.7 });
   for (const [px, pz] of [[-hw + 0.7, hd - 0.7], [hw - 0.7, hd - 0.7], [-hw + 0.7, -1.8]]) {
     add(new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.24, 0.6, 10), M('#8a5a3a')), cx + px, 0.3, cz + pz);
-    add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.55, 1), new THREE.MeshLambertMaterial({ color: '#3f7a3a', flatShading: true })), cx + px, 1.1, cz + pz);
+    add(ssCrown(0.55, 1, M('#3f7a3a')), cx + px, 1.1, cz + pz);
     OBST.push({ x: cx + px, z: cz + pz, r: 0.5 });
   }
   // باب الخروج
@@ -2536,27 +2533,27 @@ function buildHomeInterior() {
   add(textPlane(1.8, 1.2, 256, 170, (g, w, h) => { g.fillStyle = '#9fc6e8'; g.fillRect(0, 0, w, h); g.fillStyle = '#6b4a2b'; g.fillRect(0, 0, w, 10); g.fillRect(0, h - 10, w, 10); g.fillRect(0, 0, 10, h); g.fillRect(w - 10, 0, 10, h); g.fillRect(w / 2 - 5, 0, 10, h); }), cx - 2.8, 1.8, cz - hd + 0.02, false, false);
   const L = homeVis.lv, wood = M('#6b4a2b'), put = (lv, m, x, y, z) => { m.position.set(x, y, z); scene.add(m); L[lv].push(m); return m; };
   const bedAt = (lv, w, col, sheet) => {
-    put(lv, boxMesh(w, 0.35, 2.1, M(col)), HOME_T.bed.x, 0.25, HOME_T.bed.z);
-    put(lv, boxMesh(w - 0.1, 0.18, 2.0, M(sheet)), HOME_T.bed.x, 0.5, HOME_T.bed.z);
-    put(lv, boxMesh(w - 0.3, 0.14, 0.4, M('#ffffff')), HOME_T.bed.x, 0.66, HOME_T.bed.z - 0.75);
-    put(lv, boxMesh(w + 0.1, 0.9, 0.1, M(col)), HOME_T.bed.x, 0.6, HOME_T.bed.z - 1.05);
+    put(lv, ssSoft(w, 0.35, 2.1, M(col)), HOME_T.bed.x, 0.25, HOME_T.bed.z);
+    put(lv, ssPuff(w - 0.06, 0.2, 2.02, M(sheet), 0.6), HOME_T.bed.x, 0.5, HOME_T.bed.z);
+    put(lv, ssPuff(w - 0.3, 0.17, 0.42, M('#ffffff')), HOME_T.bed.x, 0.66, HOME_T.bed.z - 0.75);
+    put(lv, ssSoft(w + 0.1, 0.9, 0.1, M(col)), HOME_T.bed.x, 0.6, HOME_T.bed.z - 1.05);
   };
   // كل مستوى ليه سرير
   bedAt(0, 1.0, '#7d6a55', '#8c97a1'); bedAt(1, 1.3, '#6b4a2b', '#4f86b5'); bedAt(2, 1.7, '#3b2a1c', '#c0392b'); bedAt(3, 2.0, '#1b1f24', '#d4af37');
   // المطبخ: حوض من الأول، تلاجة وبوتاجاز من المستوى 1
   const kx = HOME_T.kitchen.x, kz = cz - hd + 0.45;
   for (const lv of [0, 1, 2, 3]) {
-    put(lv, boxMesh(2.6, 0.9, 0.6, M(lv >= 2 ? '#f1ece0' : '#a59a86')), kx - 0.3, 0.45, kz);
-    put(lv, boxMesh(2.7, 0.05, 0.65, M(lv >= 2 ? '#2a2018' : '#7f878c')), kx - 0.3, 0.92, kz);
-    put(lv, boxMesh(0.5, 0.06, 0.4, M('#9aa3a8')), kx - 0.9, 0.93, kz);
+    put(lv, ssSoft(2.6, 0.9, 0.6, M(lv >= 2 ? '#f1ece0' : '#a59a86')), kx - 0.3, 0.45, kz);
+    put(lv, ssSoft(2.7, 0.05, 0.65, M(lv >= 2 ? '#2a2018' : '#7f878c')), kx - 0.3, 0.92, kz);
+    put(lv, ssSoft(0.5, 0.06, 0.4, M('#9aa3a8')), kx - 0.9, 0.93, kz);
   }
   for (const lv of [1, 2, 3]) {
-    put(lv, boxMesh(0.8, 1.9, 0.7, M('#e9eef2')), cx + hw - 0.5, 0.95, cz - hd + 0.5);
-    put(lv, boxMesh(0.04, 0.6, 0.04, M('#9aa3a8')), cx + hw - 0.85, 1.2, cz - hd + 0.88);
-    put(lv, boxMesh(0.6, 0.04, 0.5, M('#222')), kx + 0.3, 0.96, kz);
+    put(lv, ssSoft(0.8, 1.9, 0.7, M('#e9eef2')), cx + hw - 0.5, 0.95, cz - hd + 0.5);
+    put(lv, ssSoft(0.04, 0.6, 0.04, M('#9aa3a8')), cx + hw - 0.85, 1.2, cz - hd + 0.88);
+    put(lv, ssSoft(0.6, 0.04, 0.5, M('#222')), kx + 0.3, 0.96, kz);
     // تلفزيون + ترابيزة
-    put(lv, boxMesh(1.8, 0.5, 0.45, wood), cx, 0.25, cz - hd + 0.3);
-    put(lv, boxMesh(lv >= 2 ? 2.0 : 1.4, lv >= 2 ? 1.1 : 0.8, 0.08, M('#111')), cx, 1.35, cz - hd + 0.1);
+    put(lv, ssSoft(1.8, 0.5, 0.45, wood), cx, 0.25, cz - hd + 0.3);
+    put(lv, ssSoft(lv >= 2 ? 2.0 : 1.4, lv >= 2 ? 1.1 : 0.8, 0.08, M('#111')), cx, 1.35, cz - hd + 0.1);
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(lv >= 2 ? 1.9 : 1.3, lv >= 2 ? 1.0 : 0.72), new THREE.MeshBasicMaterial({ color: '#2f5d8f' }));
     put(lv, scr, cx, 1.35, cz - hd + 0.15);
     // سجادة
@@ -2566,21 +2563,21 @@ function buildHomeInterior() {
   // كنبة + تكييف (2+)
   for (const lv of [2, 3]) {
     const col = lv === 3 ? '#2c3a47' : '#5b6e4a';
-    put(lv, boxMesh(2.4, 0.45, 0.9, M(col)), cx, 0.25, HOME_T.sofa.z + 0.3);
-    put(lv, boxMesh(2.4, 0.6, 0.2, M(col)), cx, 0.7, HOME_T.sofa.z + 0.7);
-    put(lv, boxMesh(1.3, 0.38, 0.28, M('#f4f4f2')), cx - hw + 0.2, 2.6, cz - 1).rotation.y = Math.PI / 2;
+    put(lv, ssSoft(2.4, 0.45, 0.9, M(col), 0.13), cx, 0.25, HOME_T.sofa.z + 0.3);
+    put(lv, ssSoft(2.4, 0.6, 0.2, M(col), 0.09), cx, 0.7, HOME_T.sofa.z + 0.7);
+    put(lv, ssSoft(1.3, 0.38, 0.28, M('#f4f4f2')), cx - hw + 0.2, 2.6, cz - 1).rotation.y = Math.PI / 2;
   }
   // جيم ومكتب (3)
-  put(3, boxMesh(0.8, 0.2, 1.8, M('#222')), HOME_T.gym.x, 0.1, HOME_T.gym.z);
-  put(3, boxMesh(0.8, 1.1, 0.08, M('#555')), HOME_T.gym.x, 0.75, HOME_T.gym.z - 0.9);
-  put(3, boxMesh(1.6, 0.06, 0.08, M('#9aa3a8')), HOME_T.gym.x, 0.1, HOME_T.gym.z + 1.4);
-  put(3, boxMesh(1.6, 0.06, 0.7, wood), HOME_T.laptop.x, 0.76, HOME_T.laptop.z + 0.6);
-  for (const dx of [-0.75, 0.75]) put(3, boxMesh(0.06, 0.76, 0.6, wood), HOME_T.laptop.x + dx, 0.38, HOME_T.laptop.z + 0.6);
-  put(3, boxMesh(0.4, 0.02, 0.28, M('#333')), HOME_T.laptop.x, 0.8, HOME_T.laptop.z + 0.55);
-  put(3, boxMesh(0.4, 0.26, 0.02, M('#2f5d8f')), HOME_T.laptop.x, 0.94, HOME_T.laptop.z + 0.7);
+  put(3, ssSoft(0.8, 0.2, 1.8, M('#222')), HOME_T.gym.x, 0.1, HOME_T.gym.z);
+  put(3, ssSoft(0.8, 1.1, 0.08, M('#555')), HOME_T.gym.x, 0.75, HOME_T.gym.z - 0.9);
+  put(3, ssSoft(1.6, 0.06, 0.08, M('#9aa3a8')), HOME_T.gym.x, 0.1, HOME_T.gym.z + 1.4);
+  put(3, ssSoft(1.6, 0.06, 0.7, wood), HOME_T.laptop.x, 0.76, HOME_T.laptop.z + 0.6);
+  for (const dx of [-0.75, 0.75]) put(3, ssSoft(0.06, 0.76, 0.6, wood), HOME_T.laptop.x + dx, 0.38, HOME_T.laptop.z + 0.6);
+  put(3, ssSoft(0.4, 0.02, 0.28, M('#333')), HOME_T.laptop.x, 0.8, HOME_T.laptop.z + 0.55);
+  put(3, ssSoft(0.4, 0.26, 0.02, M('#2f5d8f')), HOME_T.laptop.x, 0.94, HOME_T.laptop.z + 0.7);
   // كتالوج التشطيب على ترابيزة جنب الباب
-  add(boxMesh(0.8, 0.7, 0.5, wood), HOME_T.reno.x, 0.35, HOME_T.reno.z + 0.4);
-  add(boxMesh(0.35, 0.04, 0.25, M('#f4b81c')), HOME_T.reno.x, 0.72, HOME_T.reno.z + 0.4);
+  add(ssSoft(0.8, 0.7, 0.5, wood), HOME_T.reno.x, 0.35, HOME_T.reno.z + 0.4);
+  add(ssSoft(0.35, 0.04, 0.25, M('#f4b81c')), HOME_T.reno.x, 0.72, HOME_T.reno.z + 0.4);
   // عوائق
   const ob = (lv, x, z, r) => { const o = { x, z, r, lv }; OBST.push(o); homeVis.obst.push(o); };
   ob(0, HOME_T.bed.x, HOME_T.bed.z - 0.4, 0.9); ob(0, HOME_T.bed.x, HOME_T.bed.z + 0.5, 0.8);
@@ -2777,7 +2774,7 @@ function makeBike(withBox) {
   const part = (m, x, y, z) => { m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
   part(boxMesh(0.62, 0.035, 0.035, steel), 0, 1.06, -.46);
   for (const x of [-.3, .3]) part(boxMesh(0.12, 0.05, 0.05, black), x, 1.06, -.46);
-  part(boxMesh(0.16, 0.06, 0.28, black), 0, .97, .16);
+  part(ssPuff(0.17, 0.075, 0.28, black, 0.6), 0, .97, .16);
   part(boxMesh(0.3, 0.03, 0.42, steel), 0, .78, .55);
   bar(g, V3(0, .78, .74), R, 0.012, steel);
   g.userData = { wheels: [wf, wr], r: 0.365 };
@@ -2799,20 +2796,14 @@ function setBikeBox(g, on) {
   if (g.userData.box) g.userData.box.visible = !!on;
 }
 function makeMoto() {
-  const g = new THREE.Group(), body = M('#1f5fa8'), black = M('#1a1a1a'), steel = M('#b8b8b8');
+  const g = new THREE.Group(), steel = M('#b8b8b8');
   const wf = makeWheel(0.3, 0.08, -0.7), wr = makeWheel(0.3, 0.08, 0.7); g.add(wf, wr);
   const part = (m, x, y, z) => { m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
-  part(boxMesh(0.28, 0.3, 0.9, M('#333')), 0, .55, .05);
-  part(boxMesh(0.38, 0.24, 0.5, body), 0, .82, -.18);
-  part(boxMesh(0.3, 0.1, 0.6, black), 0, .84, .32);
-  part(boxMesh(0.3, 0.06, 0.45, body), 0, .76, .72);
-  bar(g, V3(0, .38, -.7), V3(0, 1.0, -.5), 0.035, steel);
-  part(boxMesh(0.72, 0.04, 0.04, steel), 0, 1.04, -.5);
-  for (const x of [-.34, .34]) part(boxMesh(0.12, 0.06, 0.06, black), x, 1.04, -.5);
+  part(ssMesh(motoBodyGeo, fleetMat()), 0, 0, 0);
+  if (!ssLv()) bar(g, V3(0, .38, -.7), V3(0, 1.0, -.5), 0.035, steel);
   const lamp = new THREE.MeshLambertMaterial({ color: '#eeeeee', emissive: 0xfff6c8, emissiveIntensity: 0 });
   nightMats.push({ m: lamp, k: 1.5 });
-  part(new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), lamp), 0, .9, -.62);
-  part(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.7, 8), steel), .2, .38, .4).rotation.x = Math.PI / 2;
+  part(ssMesh(ssKeep('motolamp', lv => lv ? new THREE.SphereGeometry(0.1, 14, 10).translate(0, 0.05, 0) : new THREE.SphereGeometry(0.1, 10, 8)), lamp), 0, .9, -.62);
   g.userData = { wheels: [wf, wr], r: 0.38 };
   return g;
 }
@@ -2984,22 +2975,15 @@ function makeCarton() {
 function makeTruck(lines = [['توريدات', 150, .36, '#c0392b'], ['مشروبات وحلويات · لكشك عم سيد', 64, .72]]) {
   const g = new THREE.Group();
   const part = (m, x, y, z) => { m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
-  part(boxMesh(1.9, 1.9, 2.3, M('#e5e5e5')), 2.55, 1.3, 0);
-  part(boxMesh(0.05, 0.8, 2.0, M('#1e2a36')), 3.51, 1.65, 0);
-  for (const z of [1.16, -1.16]) part(boxMesh(1.0, 0.7, 0.04, M('#1e2a36')), 2.7, 1.7, z);
-  part(boxMesh(5.0, 2.6, 2.4, M('#f1ece0')), -0.95, 1.75, 0);
-  part(boxMesh(7.0, 0.3, 2.2, M('#333333')), 0, 0.55, 0);
-  part(boxMesh(0.04, 2.4, 2.2, M('#3a3020')), -3.47, 1.75, 0);
+  part(ssMesh(truckGeo('#e5e5e5', '#f1ece0'), fleetMat()), 0, 0, 0);
   const sideTex = canvasTex(1024, 512, label('#f1ece0', '#24553a', lines));
   for (const [z, ry] of [[1.21, 0], [-1.21, Math.PI]]) {
     const pl = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 2.2), new THREE.MeshLambertMaterial({ map: sideTex }));
     pl.position.set(-0.95, 1.8, z); pl.rotation.y = ry; g.add(pl);
   }
-  const wheel = new THREE.CylinderGeometry(0.45, 0.45, 0.3, 14); wheel.rotateX(Math.PI / 2);
-  for (const [wx, wz] of [[2.4, 1.05], [2.4, -1.05], [-1.9, 1.05], [-1.9, -1.05], [-2.9, 1.05], [-2.9, -1.05]]) part(new THREE.Mesh(wheel, M('#151515')), wx, 0.45, wz);
   const head = new THREE.MeshLambertMaterial({ color: '#eeeeee', emissive: 0xfff6c8, emissiveIntensity: 0 });
   nightMats.push({ m: head, k: 1.5 });
-  for (const z of [0.8, -0.8]) part(boxMesh(0.06, 0.25, 0.4, head), 3.52, 0.9, z);
+  part(ssMesh(ssKeep('truckhead', lv => lv ? partsGeo([ssEll(0.06, 0.11, 0.2, 3.51, 0.85, 0.82, '#fff', lv), ssEll(0.06, 0.11, 0.2, 3.51, 0.85, -0.82, '#fff', lv)]) : partsGeo([pB(0.06, 0.25, 0.4, 3.52, 0.9, 0.8, '#fff'), pB(0.06, 0.25, 0.4, 3.52, 0.9, -0.8, '#fff')])), head), 0, 0, 0);
   return g;
 }
 function buildDelivery() {
@@ -3321,14 +3305,14 @@ function buildMall() {
   const wood = M('#7a5230'), iron = M('#333');
   for (const [bx, bz, rot] of [[76, 33, 0], [88, 33, 0], [76, 41, 0], [88, 41, 0], [40, 37.5, 0], [124, 37.5, 0]]) {
     const b = new THREE.Group();
-    const seat = boxMesh(2, 0.08, 0.5, wood); seat.position.y = 0.5; b.add(seat);
-    for (const dx of [-0.85, 0.85]) { const l = boxMesh(0.08, 0.5, 0.5, iron); l.position.set(dx, 0.25, 0); b.add(l); }
+    const seat = ssSoft(2, 0.08, 0.5, wood); seat.position.y = 0.5; b.add(seat);
+    for (const dx of [-0.85, 0.85]) { const l = ssSoft(0.08, 0.5, 0.5, iron); l.position.set(dx, 0.25, 0); b.add(l); }
     b.position.set(bx, 0.03, bz); b.rotation.y = rot; scene.add(b);
     OBST.push({ x: bx - 0.6, z: bz, r: 0.45 }, { x: bx + 0.6, z: bz, r: 0.45 });
   }
   for (const [px, pz] of [[70, 28], [94, 28], [70, 47], [94, 47], [26, 37.5], [138, 37.5]]) {
     add(new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.35, 0.8, 12), M('#3c444d')), px, 0.4, pz);
-    add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.75, 1), new THREE.MeshLambertMaterial({ color: '#3f7a3a', flatShading: true })), px, 1.4, pz);
+    add(ssCrown(0.75, 1, M('#3f7a3a')), px, 1.4, pz);
     OBST.push({ x: px, z: pz, r: 0.6 });
   }
   // لوحة دليل المحلات جنب البوابة الكبيرة
@@ -3670,15 +3654,15 @@ function buildOffice(p) {
   add(boxMesh(0.2, 0.45, 0.45, black), 184.7, 0.17 + 0.23, -14.75);
   // كرسي
   const chair = new THREE.Group(), cm = M('#2c3a47');
-  const seat = boxMesh(0.5, 0.08, 0.5, cm); seat.position.y = 0.5; chair.add(seat);
-  const back = boxMesh(0.5, 0.55, 0.06, cm); back.position.set(0, 0.82, 0.24); chair.add(back);
-  const post = boxMesh(0.06, 0.45, 0.06, black); post.position.y = 0.25; chair.add(post);
-  const base = boxMesh(0.5, 0.04, 0.5, black); base.position.y = 0.03; chair.add(base);
+  const seat = ssSoft(0.5, 0.08, 0.5, cm); seat.position.y = 0.5; chair.add(seat);
+  const back = ssSoft(0.5, 0.55, 0.06, cm); back.position.set(0, 0.82, 0.24); chair.add(back);
+  const post = ssSoft(0.06, 0.45, 0.06, black); post.position.y = 0.25; chair.add(post);
+  const base = ssSoft(0.5, 0.04, 0.5, black); base.position.y = 0.03; chair.add(base);
   chair.position.set(184, 0.17, -13.95); scene.add(chair);
   // دولاب وزرعة
   add(boxMesh(0.5, 1.8, 1.2, M('#7a5230')), x0 + 0.6, 0.17 + 0.9, -13.2);
   add(new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.18, 0.45, 10), M('#3c444d')), x0 + 0.7, 0.4, -15);
-  add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.4, 1), new THREE.MeshLambertMaterial({ color: '#3f7a3a', flatShading: true })), x0 + 0.7, 0.95, -15);
+  add(ssCrown(0.4, 1, M('#3f7a3a')), x0 + 0.7, 0.95, -15);
   // مكتب الـHR: ترابيزة صغيرة ومسؤولة واقفة وراها وخزنة في الركن
   add(boxMesh(1.4, 0.06, 0.7, wood), HR_DESK.x, 0.17 + 0.76, -14.75);
   for (const [dx, dz] of [[-0.65, -0.3], [0.65, -0.3], [-0.65, 0.3], [0.65, 0.3]]) add(boxMesh(0.06, 0.76, 0.06, wood), HR_DESK.x + dx, 0.17 + 0.38, -14.75 + dz);
@@ -7279,10 +7263,10 @@ function mergeBoxes(list) {
 let CNP = null;
 function cnPerson(shirt, skin, pants) {
   CNP = CNP || { leg: new THREE.BoxGeometry(0.16, 0.85, 0.18).translate(0, -0.42, 0), arm: new THREE.BoxGeometry(0.11, 0.6, 0.12).translate(0, -0.3, 0), body: new THREE.BoxGeometry(0.44, 0.64, 0.26), head: new THREE.SphereGeometry(0.14, 10, 8), hair: new THREE.SphereGeometry(0.15, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5) };
-  const g = new THREE.Group(), part = (geo, mat, x, y) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, 0); g.add(m); return m; };
-  const lL = part(CNP.leg, M(pants), -0.1, 0.88), lR = part(CNP.leg, M(pants), 0.1, 0.88);
-  part(CNP.body, M(shirt), 0, 1.2);
-  const aL = part(CNP.arm, M(shirt), -0.29, 1.48), aR = part(CNP.arm, M(shirt), 0.29, 1.48);
+  const g = new THREE.Group(), part = (geo, mat, x, y) => { const m = typeof geo === 'string' ? ssMesh(cnpGeo(geo), mat) : new THREE.Mesh(geo, mat); m.position.set(x, y, 0); g.add(m); return m; };
+  const lL = part('leg', M(pants), -0.1, 0.88), lR = part('leg', M(pants), 0.1, 0.88);
+  part('body', M(shirt), 0, 1.2);
+  const aL = part('arm', M(shirt), -0.29, 1.48), aR = part('arm', M(shirt), 0.29, 1.48);
   part(CNP.head, M(skin), 0, 1.68); part(CNP.hair, M('#111'), 0, 1.71);
   g.userData = { lL, lR, aL, aR };
   return g;
@@ -7293,17 +7277,8 @@ function cnChimney(x, z, h) {
   for (let i = 0; i < 4; i++) { const s = new THREE.Sprite(smat); s.scale.setScalar(3); s.userData = { x: CX + x, z: CZ + z, y0: h, k: i / 4 }; cnVis.group.add(s); cnVis.smoke.push(s); }
 }
 // عربية خفيفة: رسمة واحدة
-function cnCar(color) {
-  const L = [{ w: 4.2, h: 0.75, d: 1.85, x: 0, y: 0.62, z: 0, color }, { w: 2.2, h: 0.62, d: 1.7, x: -0.25, y: 1.3, z: 0, color: '#1e2a36' }, { w: 2.0, h: 0.08, d: 1.6, x: -0.25, y: 1.64, z: 0, color }];
-  for (const [x, z] of [[1.35, 0.85], [1.35, -0.85], [-1.35, 0.85], [-1.35, -0.85]]) L.push({ w: 0.68, h: 0.68, d: 0.24, x, y: 0.34, z, color: '#151515' });
-  for (const z of [0.62, -0.62]) L.push({ w: 0.06, h: 0.18, d: 0.36, x: 2.11, y: 0.7, z, color: '#ffffe0' }, { w: 0.06, h: 0.16, d: 0.36, x: -2.11, y: 0.7, z, color: '#a01010' });
-  const m = mergeBoxes(L); m.castShadow = true; return m;
-}
-function cnTruck(color = pick(['#c0392b', '#1f5fa8', '#16a085', '#f4b81c'])) {
-  const L = [{ w: 2.2, h: 2.2, d: 2.2, x: 3.6, y: 1.5, z: 0, color: '#e8e8e4' }, { w: 6, h: 2.6, d: 2.4, x: 0, y: 1.7, z: 0, color }];
-  for (const x of [-2, 0.8, 3.6]) for (const z of [-1.1, 1.1]) L.push({ w: 0.9, h: 0.9, d: 0.3, x, y: 0.45, z, color: '#151515' });
-  const g = mergeBoxes(L); g.castShadow = true; return g;
-}
+function cnCar(color) { const m = ssMesh(trafficGeo(color, 'all'), fleetMat()); m.castShadow = true; return m; }
+function cnTruck(color = pick(['#c0392b', '#1f5fa8', '#16a085', '#f4b81c'])) { const m = ssMesh(truckGeo('#e8e8e4', color), fleetMat()); m.castShadow = true; return m; }
 function buildPort() {
   // الرصيف والمية
   cA(boxMesh(340, 0.6, 24, M('#8f8a80')), 160, 0.3, 186, false);
@@ -7693,7 +7668,7 @@ function buildCnInteriors() {
   cnIn.lobbyLbl = textPlane(5, 0.9, 640, 120, label('#2c3a47', '#f4b81c', [['برج', 70, .55]])); add(cnIn.lobbyLbl, L.x, 2.8, L.z - L.hd + 0.06, false, false);
   const rec = makePerson({ shirt: '#7a2e2e', skin: '#ffdbac', hair: '#111', pants: '#1b2430', scarf: false }); rec.position.set(L.x - 4, 0, L.z - 1.9); scene.add(rec);
   add(textPlane(1.2, 0.4, 240, 80, label('#1e7a3c', '#fff', [['خروج', 56, .55]])), L.x, 2.6, L.z + L.hd - 0.06, false, false).rotation.y = Math.PI;
-  for (const x of [-6.5, 6.5]) { add(new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.25, 0.6, 10), M('#8a5a3a')), L.x + x, 0.3, L.z + 3); add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.55, 1), M('#3f7a3a')), L.x + x, 1.1, L.z + 3); }
+  for (const x of [-6.5, 6.5]) { add(new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.25, 0.6, 10), M('#8a5a3a')), L.x + x, 0.3, L.z + 3); add(ssCrown(0.55, 1, M('#3f7a3a')), L.x + x, 1.1, L.z + 3); }
   // الدور: ممر و4 أبواب وأسانسير في الآخر
   elev(F.x - F.hw + 0.05, F.z, Math.PI / 2);
   cnIn.floorSign = textPlane(2.4, 0.5, 400, 80, label('#2c3a47', '#fff', [['الدور', 50, .55]])); cnIn.floorSign.rotation.y = Math.PI / 2; add(cnIn.floorSign, F.x - F.hw + 0.07, 3.0, F.z, false, false);
@@ -7703,9 +7678,9 @@ function buildCnInteriors() {
     const lb = textPlane(0.8, 0.3, 160, 60, label('#f4b81c', '#2a1f00', [['000', 44, .55]])); if (side > 0) lb.rotation.y = Math.PI; add(lb, x, 2.55, z - side * 0.06, false, false); cnIn.floorLbls.push(lb);
   }
   // الشقة: سرير ومطبخ وكنبة وشباك على المدينة
-  add(boxMesh(1.8, 0.4, 2.2, M('#3b2a1c')), A.x - 4, 0.3, A.z - 2.6); add(boxMesh(1.7, 0.2, 2.1, M('#c0392b')), A.x - 4, 0.55, A.z - 2.6);
-  add(boxMesh(2.6, 0.9, 0.6, M('#f1ece0')), A.x + 4, 0.45, A.z - A.hd + 0.4); add(boxMesh(0.8, 1.9, 0.7, M('#e9eef2')), A.x + 5.4, 0.95, A.z - A.hd + 0.45);
-  add(boxMesh(2.4, 0.45, 0.9, M('#2c3a47')), A.x, 0.25, A.z + 1); add(boxMesh(2.4, 0.6, 0.2, M('#2c3a47')), A.x, 0.7, A.z + 1.4);
+  add(ssSoft(1.8, 0.4, 2.2, M('#3b2a1c')), A.x - 4, 0.3, A.z - 2.6); add(ssPuff(1.74, 0.22, 2.12, M('#c0392b'), 0.6), A.x - 4, 0.55, A.z - 2.6);
+  add(ssSoft(2.6, 0.9, 0.6, M('#f1ece0')), A.x + 4, 0.45, A.z - A.hd + 0.4); add(ssSoft(0.8, 1.9, 0.7, M('#e9eef2')), A.x + 5.4, 0.95, A.z - A.hd + 0.45);
+  add(ssSoft(2.4, 0.45, 0.9, M('#2c3a47')), A.x, 0.25, A.z + 1); add(ssSoft(2.4, 0.6, 0.2, M('#2c3a47')), A.x, 0.7, A.z + 1.4);
   add(textPlane(5, 2, 512, 205, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#1b2a4a'); gr.addColorStop(1, '#e39a6a'); g.fillStyle = gr; g.fillRect(0, 0, w, h); for (let i = 0; i < 26; i++) { const bw = 10 + Math.random() * 22, bh = 40 + Math.random() * 150, x = Math.random() * w; g.fillStyle = '#0d1424'; g.fillRect(x, h - bh, bw, bh); g.fillStyle = '#ffd27a'; for (let k = 0; k < 8; k++) g.fillRect(x + 2 + Math.random() * (bw - 4), h - bh + Math.random() * bh, 2, 2); } }), A.x, 1.8, A.z - A.hd + 0.06, false, false);
   cnIn.aptLbl = textPlane(1.6, 0.4, 300, 75, label('#2c3a47', '#f4b81c', [['شقة', 44, .55]])); cnIn.aptLbl.rotation.y = Math.PI; add(cnIn.aptLbl, A.x, 2.6, A.z + A.hd - 0.06, false, false);
   OBST.push({ x: A.x - 4, z: A.z - 2.6, r: 1.1 }, { x: A.x, z: A.z + 1.1, r: 0.9 }, { x: L.x - 4, z: L.z - 1, r: 1.0 });
@@ -7956,8 +7931,8 @@ const FLEET_COLORS = ['#ecf0f1', '#111111', '#7f8c8d', '#c0392b', '#1f5fa8', '#1
 const vdef = k => VEHICLES[k] || (state.vehicles[k] && FLEET[state.vehicles[k].model]) || VEHICLES.moto;
 const isFleet = k => !!(state.vehicles[k] && state.vehicles[k].model);
 // قطع الشكل: كله بيتجمع في رسمة واحدة لكل عربية (لون في كل نقطة) عشان الموبايل
-const pB = (w, h, d, x, y, z, c, rx = 0) => { const g = new THREE.BoxGeometry(w, h, d); if (rx) g.rotateX(rx); g.translate(x, y, z); return { g, c }; };
-const pC = (r, len, x, y, z, c, axis = 'x', seg = 14) => { const g = new THREE.CylinderGeometry(r, r, len, seg); if (axis === 'x') g.rotateZ(Math.PI / 2); else if (axis === 'z') g.rotateX(Math.PI / 2); g.translate(x, y, z); return { g, c }; };
+const pB = (w, h, d, x, y, z, c, rx = 0) => { if (SSL) return ssPartB(w, h, d, x, y, z, c, rx); const g = new THREE.BoxGeometry(w, h, d); if (rx) g.rotateX(rx); g.translate(x, y, z); return { g, c }; };
+const pC = (r, len, x, y, z, c, axis = 'x', seg = 14) => { if (SSL) return ssPartC(r, len, x, y, z, c, axis, seg); const g = new THREE.CylinderGeometry(r, r, len, seg); if (axis === 'x') g.rotateZ(Math.PI / 2); else if (axis === 'z') g.rotateX(Math.PI / 2); g.translate(x, y, z); return { g, c }; };
 // إزاز بيتشاف من برا بس (من جوه الكابينة بتشوف من خلاله)
 const pP = (w, h, x, y, z, c, ry) => { const g = new THREE.PlaneGeometry(w, h); g.rotateY(ry); g.translate(x, y, z); return { g, c }; };
 let FLEET_MAT = null;
@@ -7978,6 +7953,7 @@ const GLASS = '#1e2a36', TIRE = '#151515', STEEL = '#3b3f45';
 const wheels = (P, W, r, zs, y = r, wd = 0.28) => { for (const z of zs) for (const s of [-1, 1]) P.push(pC(r, wd, s * (W / 2 - wd / 2 + 0.02), y, z, TIRE)); };
 // الأحداثيات: مكان السواق عند (0,0) والقدام ناحية -z
 function carParts(o, c) {
+  if (SSL) return ssCarParts(o, c, SSL).P;
   const P = [], top = o.h0 + o.bh;
   P.push(pB(o.W, o.bh, o.L, 0, o.h0 + o.bh / 2, o.zc, c));
   P.push(pB(o.W - 0.12, o.ch, o.cl, 0, top + o.ch / 2, o.cz, GLASS));
@@ -7987,6 +7963,7 @@ function carParts(o, c) {
   return P;
 }
 function cab(P, W, h0, ch, cl, cz, c) {   // كابينة نقل فيها السواق + إزاز قدام وجنب
+  if (SSL) { P.push(...ssCab(W, h0, ch, cl, cz, c, SSL)); return; }
   P.push(pB(W, ch, cl, 0, h0 + ch / 2, cz, c));
   P.push(pP(W - 0.25, ch * 0.45, 0, h0 + ch * 0.7, cz - cl / 2 - 0.01, GLASS, Math.PI));
   for (const s of [-1, 1]) P.push(pP(cl * 0.55, ch * 0.4, s * (W / 2 + 0.01), h0 + ch * 0.7, cz - cl * 0.1, GLASS, s * Math.PI / 2));
@@ -8020,13 +7997,12 @@ const FLEET_BODY = {
 };
 const fleetDimsCache = {};
 function makeFleetMesh(model, color) {
-  const m = mergeGeos(FLEET_BODY[model](color || FLEET[model].color));
-  m.geometry.computeBoundingBox(); const bb = m.geometry.boundingBox;
-  fleetDimsCache[model] = fleetDimsCache[model] || { W: bb.max.x - bb.min.x, zf: bb.min.z, zr: bb.max.z };
+  const c = color || FLEET[model].color, m = ssMesh(ssKeep('fleet' + model + c, lv => ssBuild(lv, () => partsGeo((lv && FLEET_SS[model] || FLEET_BODY[model])(c)))), fleetMat()); m.castShadow = true;
   m.userData = { wheels: [], r: 0.3 };
   return m;
 }
-function fleetDims(model) { if (!fleetDimsCache[model]) { const m = makeFleetMesh(model); m.geometry.dispose(); } return fleetDimsCache[model]; }
+// المقاسات من الشكل الأساسي دايمًا (التصادم والركنة مابيتغيروش مع التنعيم)
+function fleetDims(model) { if (!fleetDimsCache[model]) { const g = partsGeo(FLEET_BODY[model](FLEET[model].color)); g.computeBoundingBox(); const bb = g.boundingBox; fleetDimsCache[model] = { W: bb.max.x - bb.min.x, zf: bb.min.z, zr: bb.max.z }; g.dispose(); } return fleetDimsCache[model]; }
 // دواير التصادم على طول العربية
 function vehCircles(v) {
   if (!v.model) return [{ x: v.x, z: v.z, r: 0.55 }];
@@ -9016,8 +8992,7 @@ function conLandscape(c) {
         box(x, x + 0.08, Zv(v0), Zv(v1), 0, 0.05, '#ecf0f1');
         if (hash(k * 3.7 + x * 0.13 + n) < 0.55) {   // عربية راكنة
           const xc = x + 1.3, zc = Zv((v0 + v1) / 2), col = CAR_COLORS[Math.floor(hash(k + n * 2.1) * CAR_COLORS.length)];
-          P.push(pB(1.8, 0.7, 4.2, xc, 0.55, zc, col), pB(1.6, 0.62, 2.2, xc, 1.2, zc - f * 0.2, '#2c3e50'), pB(1.62, 0.06, 2.0, xc, 1.53, zc - f * 0.2, col));
-          for (const sx of [-1, 1]) for (const sz of [-1.35, 1.35]) P.push(pC(0.33, 0.24, xc + sx * 0.85, 0.33, zc + sz, '#151515', 'x', 10));
+          const pk = ssMesh(trafficGeo(col, 'all'), fleetMat()); pk.castShadow = true; pk.position.set(xc, 0, zc); pk.rotation.y = f > 0 ? -Math.PI / 2 : Math.PI / 2; g.add(pk);
           solid(xc - 1, xc + 1, zc - 2.2, zc + 2.2);
         }
       }
@@ -12154,7 +12129,7 @@ const MIL_BODY = {
 };
 const milVis = { base: null, fac: [], units: {}, troops: [], built: false, key: '', parade: 0, rotors: [] };
 function milUnitMesh(t) {
-  const m = mergeGeos(MIL_BODY[t]()); m.castShadow = true;
+  const m = ssMesh(ssKeep('mil' + t, lv => ssBuild(lv, () => partsGeo((lv && MIL_SS[t] || MIL_BODY[t])()))), fleetMat()); m.castShadow = true;
   if (MIL_UNITS[t].cat === 'heli') { const rot = new THREE.Mesh(new THREE.BoxGeometry(12, 0.06, 0.4), M('#1b1b1b')), rot2 = rot.clone(); rot2.rotation.y = Math.PI / 2; const g = new THREE.Group(); g.add(rot, rot2); g.position.set(0, t === 'theli' ? 3.5 : 3.1, 0); m.add(g); m.userData.rotor = g; }
   return m;
 }
@@ -13506,6 +13481,453 @@ function migrate(s) {
   return s;
 }
 
+// ================= Subdivision Surface: المجسمات المكعّبة بقت ناعمة =================
+// كل مجسم ليه "قفص تحكم" بسيط (كام نقطة) وبيتقسم بطريقة Catmull-Clark، فكل مرة تقسيم الوجوه بتبقى 4 أضعاف والسطح يبقى ملفوف ناعم.
+// الحواف ليها درجة حدة (crease): اللي عايزينه حرف يفضل حرف، والباقي يتلف. المستوى 0 = الشكل القديم زي ما هو.
+// التصادم والمقاسات والسواقة كلها لسه ماشية على المقاسات القديمة، ده شكل بس.
+let SSL = 0;   // المستوى اللي بنبني بيه دلوقتي (0 برا بُنا العربيات)
+const ssLv = () => { const v = +settings.subdiv; return v === 0 || v === 1 || v === 2 ? v : 1; };
+const _ek = (a, b) => a < b ? a * 100000 + b : b * 100000 + a;
+// خطوة تقسيم واحدة. P نقط مفرودة، F وجوه (أي عدد أضلاع)، S لون كل وش، C حدة الحواف
+function ssStep(P, F, S, C) {
+  const nv = P.length / 3, nf = F.length, E = new Map(), ea = [], eb = [], e0 = [], e1 = [], FE = new Array(nf);
+  const Q = P.slice();
+  for (let f = 0; f < nf; f++) {
+    const q = F[f], n = q.length, fe = new Array(n); let x = 0, y = 0, z = 0;
+    for (let i = 0; i < n; i++) {
+      const a = q[i], b = q[(i + 1) % n], k = _ek(a, b); let e = E.get(k);
+      x += P[a * 3]; y += P[a * 3 + 1]; z += P[a * 3 + 2];
+      if (e === undefined) { e = ea.length; E.set(k, e); ea.push(a); eb.push(b); e0.push(f); e1.push(-1); } else if (e1[e] < 0) e1[e] = f;
+      fe[i] = e;
+    }
+    FE[f] = fe; Q.push(x / n, y / n, z / n);
+  }
+  const ne = ea.length, vn = new Int32Array(nv), en = new Int32Array(nv), fs = new Float64Array(nv * 3), ms = new Float64Array(nv * 3), cn = new Int32Array(nv), cs = new Float64Array(nv), cp = new Float64Array(nv * 3), C2 = new Map();
+  for (let f = 0; f < nf; f++) { const o = (nv + f) * 3; for (const a of F[f]) { vn[a]++; fs[a * 3] += Q[o]; fs[a * 3 + 1] += Q[o + 1]; fs[a * 3 + 2] += Q[o + 2]; } }
+  for (let e = 0; e < ne; e++) {
+    const a = ea[e], b = eb[e], s = e1[e] < 0 ? 99 : C.get(_ek(a, b)) || 0, f0 = (nv + e0[e]) * 3, f1 = (nv + e1[e]) * 3, id = nv + nf + e;
+    for (let k = 0; k < 3; k++) {
+      const m = (P[a * 3 + k] + P[b * 3 + k]) / 2;
+      const w = Math.min(1, s), sm = w < 1 ? (m + (Q[f0 + k] + Q[f1 + k]) / 2) / 2 : m;
+      Q.push(sm + (m - sm) * w);
+      ms[a * 3 + k] += m; ms[b * 3 + k] += m;
+      if (s > 0) { cp[a * 3 + k] += P[b * 3 + k]; cp[b * 3 + k] += P[a * 3 + k]; }
+    }
+    en[a]++; en[b]++;
+    if (s > 0) { cn[a]++; cn[b]++; cs[a] += s; cs[b] += s; if (s > 1) { C2.set(_ek(a, id), s - 1); C2.set(_ek(b, id), s - 1); } }
+  }
+  for (let v = 0; v < nv; v++) {
+    const n = vn[v]; if (!n) continue;
+    const w = cn[v] >= 2 ? Math.min(1, cs[v] / cn[v]) : 0;
+    for (let k = 0; k < 3; k++) {
+      const p = P[v * 3 + k], sm = (fs[v * 3 + k] / n + 2 * ms[v * 3 + k] / en[v] + (n - 3) * p) / n;
+      const sh = cn[v] > 2 ? p : cn[v] === 2 ? p * 0.75 + cp[v * 3 + k] / 8 : sm;
+      Q[v * 3 + k] = sm + (sh - sm) * w;
+    }
+  }
+  const F2 = [], S2 = [];
+  for (let f = 0; f < nf; f++) { const q = F[f], fe = FE[f], n = q.length; for (let i = 0; i < n; i++) { F2.push([q[i], nv + nf + fe[i], nv + f, nv + nf + fe[(i + n - 1) % n]]); S2.push(S[f]); } }
+  return { P: Q, F: F2, S: S2, C: C2 };
+}
+// القفص → مجسم جاهز بألوانه. النقطة اللي وشوشها بينها زاوية كبيرة بيتكسر عندها الضوء (حرف)، وغير كده ناعمة
+function ssGeo(m, cols, lv, cosA = 0.42) {
+  for (let i = 0; i < lv; i++) m = ssStep(m.P, m.F, m.S, m.C);
+  const { P, F, S } = m, nf = F.length, N = new Float64Array(nf * 3), U = new Float64Array(nf * 3), at = new Array(P.length / 3);
+  let vol = 0;
+  for (let f = 0; f < nf; f++) {
+    const q = F[f], n = q.length; let x = 0, y = 0, z = 0;
+    for (let i = 0; i < n; i++) {
+      const a = q[i] * 3, b = q[(i + 1) % n] * 3;
+      x += (P[a + 1] - P[b + 1]) * (P[a + 2] + P[b + 2]); y += (P[a + 2] - P[b + 2]) * (P[a] + P[b]); z += (P[a] - P[b]) * (P[a + 1] + P[b + 1]);
+      (at[q[i]] || (at[q[i]] = [])).push(f);
+    }
+    const a = q[0] * 3, l = Math.hypot(x, y, z) || 1; vol += x * P[a] + y * P[a + 1] + z * P[a + 2];
+    N[f * 3] = x; N[f * 3 + 1] = y; N[f * 3 + 2] = z; U[f * 3] = x / l; U[f * 3 + 1] = y / l; U[f * 3 + 2] = z / l;
+  }
+  const flip = vol < 0 ? -1 : 1, C = cols.map(c => new THREE.Color(c)), pos = [], nor = [], col = [], idx = [], seen = new Map();
+  for (let f = 0; f < nf; f++) {
+    const q = F[f], n = q.length, id = new Array(n), s = S[f];
+    for (let i = 0; i < n; i++) {
+      const v = q[i]; let x = 0, y = 0, z = 0;
+      for (const g of at[v]) if (g === f || U[f * 3] * U[g * 3] + U[f * 3 + 1] * U[g * 3 + 1] + U[f * 3 + 2] * U[g * 3 + 2] > cosA) { x += N[g * 3]; y += N[g * 3 + 1]; z += N[g * 3 + 2]; }
+      const l = (Math.hypot(x, y, z) || 1) * flip; x /= l; y /= l; z /= l;
+      const k = v * 4096 * 16 + s * 4096 + (Math.round(x * 7 + 8) * 256 + Math.round(y * 7 + 8) * 16 + Math.round(z * 7 + 8));
+      let o = seen.get(k);
+      if (o === undefined) { o = pos.length / 3; seen.set(k, o); pos.push(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]); nor.push(x, y, z); const c = C[s]; col.push(c.r, c.g, c.b); }
+      id[i] = o;
+    }
+    for (let i = 2; i < n; i++) if (flip > 0) idx.push(id[0], id[i - 1], id[i]); else idx.push(id[0], id[i], id[i - 1]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
+  return g;
+}
+// قفص صندوق متقسم: xs/ys/zs أماكن الخطوط، def بيحرّك كل نقطة (ميول، استدقاق…)، slot بيحدد لون الوش من نصه
+function ssGrid(xs, ys, zs, def, slot, crease) {
+  const P = [], F = [], S = [], C = new Map(), id = new Map(), nx = xs.length - 1, ny = ys.length - 1, nz = zs.length - 1;
+  const v = (i, j, k) => { const h = i * 10000 + j * 100 + k; let o = id.get(h); if (o === undefined) { o = P.length / 3; id.set(h, o); const p = [xs[i], ys[j], zs[k]]; const q = def ? def(p[0], p[1], p[2]) : p; P.push(q[0], q[1], q[2]); } return o; };
+  const f = (q, a, b, c, n) => { F.push(q); S.push(slot ? slot(a, b, c, n) : 0); };
+  const mx = i => (xs[i] + xs[i + 1]) / 2, my = i => (ys[i] + ys[i + 1]) / 2, mz = i => (zs[i] + zs[i + 1]) / 2;
+  for (let j = 0; j < ny; j++) for (let k = 0; k < nz; k++) { f([v(nx, j, k), v(nx, j + 1, k), v(nx, j + 1, k + 1), v(nx, j, k + 1)], xs[nx], my(j), mz(k), '+x'); f([v(0, j, k), v(0, j, k + 1), v(0, j + 1, k + 1), v(0, j + 1, k)], xs[0], my(j), mz(k), '-x'); }
+  for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) { f([v(i, ny, k), v(i, ny, k + 1), v(i + 1, ny, k + 1), v(i + 1, ny, k)], mx(i), ys[ny], mz(k), '+y'); f([v(i, 0, k), v(i + 1, 0, k), v(i + 1, 0, k + 1), v(i, 0, k + 1)], mx(i), ys[0], mz(k), '-y'); }
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) { f([v(i, j, nz), v(i + 1, j, nz), v(i + 1, j + 1, nz), v(i, j + 1, nz)], mx(i), my(j), zs[nz], '+z'); f([v(i, j, 0), v(i, j + 1, 0), v(i + 1, j + 1, 0), v(i + 1, j, 0)], mx(i), my(j), zs[0], '-z'); }
+  return { P, F, S, C };
+}
+// صندوق صغير: كفاية شطف الحواف (24 نقطة زي الصندوق العادي بالظبط) والإضاءة بتبان ملفوفة
+function ssChamfer(w, h, d, r) {
+  const H = [w / 2, h / 2, d / 2], pos = [], nor = [], idx = [], id = {};
+  for (let a = 0; a < 3; a++) for (const s of [1, -1]) {
+    const b = (a + 1) % 3, c = (a + 2) % 3, o = pos.length / 3;
+    for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const p = [0, 0, 0], n = [0, 0, 0]; p[a] = s * H[a]; p[b] = u * (H[b] - r); p[c] = v * (H[c] - r); n[a] = s;
+      const sg = [0, 0, 0]; sg[a] = s; sg[b] = u; sg[c] = v; id[a + ':' + sg.join()] = pos.length / 3; pos.push(...p); nor.push(...n);
+    }
+    if (s > 0) idx.push(o, o + 1, o + 2, o, o + 2, o + 3); else idx.push(o, o + 2, o + 1, o, o + 3, o + 2);
+  }
+  const tri = (a, b, c) => {   // اتجاه الوش لبرا
+    const A = a * 3, B = b * 3, D = c * 3, ux = pos[B] - pos[A], uy = pos[B + 1] - pos[A + 1], uz = pos[B + 2] - pos[A + 2], vx = pos[D] - pos[A], vy = pos[D + 1] - pos[A + 1], vz = pos[D + 2] - pos[A + 2];
+    const n = (uy * vz - uz * vy) * pos[A] + (uz * vx - ux * vz) * pos[A + 1] + (ux * vy - uy * vx) * pos[A + 2];
+    if (n > 0) idx.push(a, b, c); else idx.push(a, c, b);
+  };
+  for (let a = 0; a < 3; a++) { const b = (a + 1) % 3, c = (a + 2) % 3; for (const s of [1, -1]) for (const t of [1, -1]) { const k = (ax, u) => { const g = [0, 0, 0]; g[a] = s; g[b] = t; g[c] = u; return id[ax + ':' + g.join()]; }; tri(k(a, -1), k(a, 1), k(b, 1)); tri(k(a, -1), k(b, 1), k(b, -1)); } }
+  for (const x of [1, -1]) for (const y of [1, -1]) for (const z of [1, -1]) { const g = [x, y, z].join(); tri(id['0:' + g], id['1:' + g], id['2:' + g]); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx); return g;
+}
+const ssSup = (d, r) => { const a = d / 2, q = Math.min(r, d * 0.33); return [-a, -a + q, a - q, a]; };
+// صندوق حوافه ملفوفة بنص قطر r (الوشوش المستوية بتفضل في مكانها بالظبط)
+function ssBox(w, h, d, r = 0.08, lv = 1, c = '#ffffff') {
+  if (Math.min(w, h, d) < 0.09 || Math.max(w, h, d) < 0.5) return ssChamfer(w, h, d, Math.min(r, Math.min(w, h, d) * 0.3));
+  return ssGeo(ssGrid(ssSup(w, r), ssSup(h, r), ssSup(d, r)), [c], Math.max(w, h, d) < 1.4 ? 1 : lv);
+}
+// جسم انسيابي: حلقات بيضاوية على طول z (طيارات، هليكوبتر، خلاطات). st: [z, y, نص العرض, نص الارتفاع, تربيع]
+function ssTube(st, n, slot, crease) {
+  const P = [], F = [], S = [], C = new Map(), m = st.length;
+  for (const [z, y, rx, ry, sq = 0] of st) for (let i = 0; i < n; i++) {
+    const a = (i + 0.5) / n * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), k = 1 + sq * (1 / Math.max(Math.abs(c), Math.abs(s)) - 1);
+    P.push(c * rx * k, y + s * ry * k, z);
+  }
+  for (let j = 0; j < m - 1; j++) for (let i = 0; i < n; i++) { const i2 = (i + 1) % n; F.push([j * n + i, j * n + i2, (j + 1) * n + i2, (j + 1) * n + i]); S.push(slot ? slot((st[j][0] + st[j + 1][0]) / 2, (i + 1) / n * 360 % 360, j) : 0); if (crease && crease(j)) C.set(_ek(j * n + i, j * n + i2), crease(j)); }
+  F.push(Array.from({ length: n }, (_, i) => n - 1 - i)); S.push(slot ? slot(st[0][0], -1, 0) : 0);
+  F.push(Array.from({ length: n }, (_, i) => (m - 1) * n + i)); S.push(slot ? slot(st[m - 1][0], -1, m - 1) : 0);
+  return { P, F, S, C };
+}
+// كاوتش وجنط: بروفايل ملفوف حوالين المحور
+function ssWheel(r, w, lv, rim = '#959ba1') {
+  const seg = lv > 1 ? 26 : 18, h = w / 2;
+  // [نصف القطر، المكان على المحور، اللون]
+  const half = [[r, h * 0.62, 0], [r * 0.9, h, 0], [r * 0.67, h * 0.92, 1], [r * 0.55, h * 0.48, 2], [r * 0.24, h * 0.55, 1], [0.001, h * 0.8, 1]];
+  const pf = (w < 0.2 ? half.slice().reverse().map(([a, b], i) => [a, -b, [1, 2, 1, 0, 0, 0][i]]) : [[0.001, -h * 0.85, 0], [r * 0.9, -h, 0], [r, -h * 0.62, 0]]).concat(half), sm = pf.length - half.length - 1;
+  const cols = [new THREE.Color('#151515'), new THREE.Color(rim), new THREE.Color('#4a4f55')], pos = [], nor = [], col = [], idx = [];
+  const strip = (a, b, s) => {
+    const o = pos.length / 3, dr = b[0] - a[0], dx = b[1] - a[1], l = Math.hypot(dr, dx) || 1, c = cols[s];
+    for (let i = 0; i <= seg; i++) { const t = i / seg * Math.PI * 2, C = Math.cos(t), S = Math.sin(t); for (const p of [a, b]) { pos.push(p[1], C * p[0], S * p[0]); nor.push(-dr / l, C * dx / l, S * dx / l); col.push(c.r, c.g, c.b); } }
+    for (let i = 0; i < seg; i++) { const q = o + i * 2; idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
+  };
+  for (let i = 0; i < pf.length - 1; i++) strip(pf[i], pf[i + 1], Math.max(pf[i][2], 0));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
+  // نعومة الإضاءة على الكاوتش نفسه
+  for (let i = 0; i <= seg; i++) { const t = i / seg * Math.PI * 2, C = Math.cos(t), S = Math.sin(t); for (const [st, k, nx, nr] of [[sm - 1, 0, -0.75, 0.66], [sm - 1, 1, -0.2, 0.98], [sm, 0, -0.2, 0.98], [sm, 1, 0.2, 0.98], [sm + 1, 0, 0.2, 0.98], [sm + 1, 1, 0.75, 0.66]]) { const o = (st * (seg + 1) * 2 + i * 2 + k) * 3; nor[o] = nx; nor[o + 1] = C * nr; nor[o + 2] = S * nr; } }
+  g.attributes.normal = new THREE.Float32BufferAttribute(nor, 3);
+  return g;
+}
+// ----- العربيات: قفص واحد لجسم العربية كله (كبوت، إزاز، سقف، شنطة، ورفارف فوق العجل) -----
+function ssPw(k, z) { if (z <= k[0][0]) return k[0][1]; for (let i = 1; i < k.length; i++) if (z <= k[i][0]) { const a = k[i - 1], b = k[i]; return a[1] + (b[1] - a[1]) * (z - a[0]) / (b[0] - a[0] || 1); } return k[k.length - 1][1]; }
+function ssCarCage(o) {
+  const hw = o.W / 2, top = o.h0 + o.bh, roof = top + o.ch + 0.07, z0 = o.zc - o.L / 2, z1 = o.zc + o.L / 2, wz = o.wz || [z0 + o.wr + 0.45, z1 - o.wr - 0.45];
+  const cf = o.cz - o.cl / 2, cr = o.cz + o.cl / 2, tail = z1 - cr, low = o.ch < 0.5, hatch = tail < 0.55;
+  let cowl = cf - (low ? 0.42 : 0.28), wt = cf + (low ? 0.5 : 0.36), rt = cr - (hatch ? (o.ch > 0.65 ? 0.12 : 0.28) : low ? 0.75 : 0.5), rb = hatch ? Math.min(z1 - 0.1, cr + 0.12) : Math.min(z1 - 0.18, cr + (low ? 0.4 : 0.28));
+  const R = (o.wr + 0.055) / 0.93, Z = [z0, z0 + 0.09, z1 - 0.09, z1];
+  for (const w of wz) for (const k of [-1.02, -0.86, -0.42, 0.42, 0.86, 1.02]) Z.push(w + k * R);
+  const add = z => { let b = -1, bd = 0.07; Z.forEach((q, i) => { const d = Math.abs(q - z); if (d < bd) { bd = d; b = i; } }); if (b >= 0) return Z[b]; Z.push(z); return z; };
+  cowl = add(cowl); add(cowl - 0.1); wt = add(wt); rt = add(rt); rb = add(rb);
+  const pil = (o.cl > 2.7 ? [0.36, 0.74] : hatch ? [0.45] : [0.5]).map(k => { const z = wt + (rt - wt) * k; return [add(z - 0.05), add(z + 0.05)]; });
+  Z.sort((a, b) => a - b);
+  const yk = [[z0, o.h0 + o.bh * 0.74], [z0 + 0.45, o.h0 + o.bh * 0.88], [cowl, top], [wt, roof - 0.03], [(wt + rt) / 2, roof], [rt, roof - 0.03], [rb, top + 0.01], [z1, hatch ? top - 0.03 : top - 0.05]];
+  const plan = [[0, 0.8], [0.09, 0.9], [0.4, 0.975], [0.8, 1]], gx = low ? 0.7 : o.ch > 0.65 ? 0.82 : 0.76;
+  const P = [], F = [], S = [], C = new Map(), n = 15, l = (a, b, t) => a + (b - a) * t;
+  for (const z of Z) {
+    const y = ssPw(yk, z), t = clamp((y - top) / (roof - top), 0, 1), yh = Math.min(y, top), e = Math.min(z - z0, z1 - z), b = hw * ssPw(plan, e);
+    let yb = o.h0 + (e < 0.05 ? 0.1 : e < 0.12 ? 0.03 : 0), ar = 0;
+    for (const w of wz) { const d = Math.abs(z - w) / R; if (d < 0.95) { ar = o.wr + Math.sqrt(1 - d * d) * R; yb = ar; } }
+    const ys = Math.max(yh - 0.05, ar ? ar + 0.09 : 0), y2 = Math.max(o.h0 + o.bh * 0.5, ar ? ar + 0.045 : 0);
+    const fy = Math.max(yh, ar ? ar + 0.075 : 0);   // عجل أعلى من الكبوت (العربيات الواطية): الرفرف بيتنفخ فوقه
+    const H = [[b * 0.66, ar ? Math.min(yb, yh - 0.1) : yb], [b * 0.985, yb], [b, Math.min(y2, ys - 0.03)], [b * 0.965, ys], [l(b * 0.88, b * 0.915, t), l(fy, Math.max(top + 0.02, fy), Math.min(1, t * 3))], [l(b * 0.76, hw * gx + 0.03, t), l(yh + 0.012 + (fy - yh) * 0.85, y - 0.045, t)], [l(b * 0.6, hw * gx - 0.07, t), l(yh + 0.02, y + 0.0, t)]];
+    for (const [x, yy] of H) P.push(x, yy, z);
+    P.push(0, l(yh + 0.045, y + 0.035, t), z);
+    for (let i = 6; i >= 0; i--) P.push(-H[i][0], H[i][1], z);
+  }
+  // ترتيب الحلقة: 0..6 يمين من تحت لفوق، 7 النص، 8..14 شمال من فوق لتحت
+  const inn = (z, a, b) => z > a && z < b;
+  for (let i = 0; i < Z.length - 1; i++) for (let j = 0; j < n; j++) {
+    const j2 = (j + 1) % n, m = (Z[i] + Z[i + 1]) / 2, k = j < 7 ? j : 13 - j;   // k: نفس الجزء يمين وشمال
+    let s = 0;
+    if (j === 14 || k === 0) s = 2;
+    else if (k === 4 && inn(m, cowl, hatch ? rt : rb)) s = pil.some(p => inn(m, p[0], p[1])) ? 3 : 1;
+    else if (k === 6 && (inn(m, cowl, wt) || inn(m, rt, rb))) s = 1;
+    F.push([i * n + j, (i + 1) * n + j, (i + 1) * n + j2, i * n + j2]); S.push(s);
+    if (k === 1 && j !== 14) C.set(_ek(i * n + (j < 7 ? 1 : 13), (i + 1) * n + (j < 7 ? 1 : 13)), 3);
+    if (j === 3 || j === 11) C.set(_ek(i * n + j, (i + 1) * n + j), 0.7);
+    if (j === 5 || j === 9) C.set(_ek(i * n + j, (i + 1) * n + j), 0.6);
+    if (Z[i] === cowl && j > 3 && j < 10) C.set(_ek(i * n + j, i * n + j2), 1.2);
+  }
+  for (const o of [0, (Z.length - 1) * n]) {
+    const q = [[0, 1, 2, 12, 13, 14]]; for (let i = 2; i < 6; i++) q.push([i, i + 1, 13 - i, 14 - i]); q.push([6, 7, 8]);
+    for (const f of q) { F.push((o ? f.slice().reverse() : f).map(v => v + o)); S.push(0); }
+    for (const [a, b] of [[0, 1], [13, 14], [14, 0]]) C.set(_ek(o + a, o + b), 3);
+  }
+  return { P, F, S, C, k: { cowl, wt, rt, rb, z0, z1, top, roof, wz, hw } };
+}
+// مكان السطح على خط ماشي في اتجاه z (عشان الكشافات تلزق على الوش)
+function ssZAt(g, x, y, sgn) {
+  const p = g.attributes.position, I = g.index.array; let best = null;
+  for (let i = 0; i < I.length; i += 3) {
+    const a = I[i], b = I[i + 1], c = I[i + 2], ax = p.getX(a) - x, ay = p.getY(a) - y, bx = p.getX(b) - x, by = p.getY(b) - y, cx = p.getX(c) - x, cy = p.getY(c) - y;
+    const d = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay); if (Math.abs(d) < 1e-9) continue;
+    const u = (bx * cy - cx * by) / d, v = (cx * ay - ax * cy) / d, w = 1 - u - v; if (u < 0 || v < 0 || w < 0) continue;
+    const z = u * p.getZ(a) + v * p.getZ(b) + w * p.getZ(c); if (best === null || (sgn > 0 ? z > best : z < best)) best = z;
+  }
+  return best;
+}
+const ssEll = (rx, ry, rz, x, y, z, c, lv, dir = 0) => {   // dir: نص بس، وشه لقدام (-1) أو لورا (1)، عشان مايبانش من جوه الكابينة
+  const w = lv > 1 ? 14 : 10, g = new THREE.SphereGeometry(1, dir ? w >> 1 : w, lv > 1 ? 10 : 7, dir < 0 ? Math.PI : 0, dir ? Math.PI : Math.PI * 2), p = g.attributes.position, n = g.attributes.normal;
+  for (let i = 0; i < p.count; i++) { const a = p.getX(i) / rx, b = p.getY(i) / ry, d = p.getZ(i) / rz, l = Math.hypot(a, b, d) || 1; n.setXYZ(i, a / l, b / l, d / l); }
+  g.scale(rx, ry, rz); p.needsUpdate = true; for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) + x, p.getY(i) + y, p.getZ(i) + z); return { g, c }; };
+const ssPlate = (w, h, x, y, z, c, dir = -1) => { const g = new THREE.PlaneGeometry(w, h); if (dir < 0) g.rotateY(Math.PI); g.translate(x, y, z); return { g, c }; };
+// أجزاء العربية الناعمة. lights=false لما الكشافات ليها خامة لوحدها (بتنوّر بالليل)
+function ssCarParts(o, c, lv, lights = true) {
+  const cage = ssCarCage(o), K = cage.k, hull = ssGeo(cage, [c, GLASS, '#101215', '#0c0f13'], lv), P = [{ g: hull, c: null }], L = { head: [], tail: [] };
+  const put = (g, x, y, z) => { g.translate(x, y, z); return g; };
+  // تابلوه وأرضية الكابينة من جوه (بتقفل على آخر الكبوت، فالسواق مايشوفش الأرض من تحته)
+  { const q = [[K.cowl - 0.03, K.top + 0.012, 0.66], [K.cowl + 0.3, K.top - 0.01, 0.8], [K.cowl + 0.45, K.top - 0.07, 0.84], [K.rb + 0.02, K.top - 0.07, 0.84]], v = [], x = [], u = new THREE.BufferGeometry();
+    q.forEach(([z, y, w], i) => { v.push(-K.hw * w, y, z, K.hw * w, y, z); if (i) { const a = i * 2 - 2; x.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); } });
+    u.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); u.setIndex(x); u.computeVertexNormals(); P.push({ g: u, c: '#08090b' }); }
+  for (const [i, w] of K.wz.entries()) for (const s of [-1, 1]) { const g = ssWheel(o.wr, 0.24, lv); if (s < 0) g.rotateY(Math.PI); P.push({ g: put(g, s * (K.hw - 0.13), o.wr, w), c: null }); }
+  const yl = o.h0 + o.bh * 0.62, xl = K.hw - 0.33;
+  for (const s of [-1, 1]) {
+    const f = ssZAt(hull, s * xl, yl, -1), r = ssZAt(hull, s * xl, yl + 0.03, 1);
+    L.head.push(ssEll(0.19, 0.065, 0.07, s * xl, yl, (f ?? K.z0) + 0.035, '#fff6c8', lv, -1)); L.tail.push(ssEll(0.2, 0.06, 0.06, s * xl, yl + 0.03, (r ?? K.z1) - 0.03, '#c0392b', lv, 1));
+    P.push(ssEll(0.1, 0.065, 0.07, s * (K.hw - 0.01), K.top + 0.08, K.cowl + 0.34, c, lv));   // المرايات
+  }
+  if (lights) P.push(...L.head, ...L.tail);
+  // شبكة قدام ونمرة
+  const gy = o.h0 + o.bh * 0.33, lim = (w, y, d) => { let b = d < 0 ? 9 : -9; for (const x of [0, w / 2]) for (const e of [-0.07, 0, 0.07]) { const z = ssZAt(hull, x, y + e, d); if (z !== null) b = d < 0 ? Math.min(b, z) : Math.max(b, z); } return Math.abs(b) > 8 ? (d < 0 ? K.z0 : K.z1) : b; }, fz = lim(o.W * 0.5, gy, -1), rz = lim(0.42, gy + 0.06, 1);
+  P.push(ssPlate(o.W * 0.5, 0.13, 0, gy, fz - 0.012, '#101215'), ssPlate(0.42, 0.11, 0, gy, fz - 0.02, '#ecf0f1'), ssPlate(0.42, 0.11, 0, gy + 0.06, rz + 0.012, '#ecf0f1', 1));
+  return { P, L };
+}
+
+// ----- كباين النقل: قفص صندوق، الإزاز الأمامي مايل والحواف ملفوفة -----
+function ssCab(W, h0, ch, cl, cz, c, lv, lights = true) {
+  const hw = W / 2, hl = cl / 2, wy = ch * 0.5, wt = ch * 0.88, lean = Math.min(0.24, ch * 0.13);
+  const xs = [-hw, -hw + 0.1, 0, hw - 0.1, hw], ys = [0, 0.09, wy, wt, ch], zs = [-hl, -hl + 0.13, hl * 0.18, hl - 0.13, hl];
+  const m = ssGrid(xs, ys, zs, (x, y, z) => { const t = clamp((y - wy) / (ch - wy), 0, 1); return [x * (1 - 0.07 * t), h0 + y + (y === ch ? (1 - (x / hw) ** 2) * 0.03 : 0), cz + z + (z < 0 ? lean * t * (z < -hl + 0.2 ? 1 : 0) : 0)]; },
+    (x, y, z, n) => y > wy && y < wt && ((n === '-z' && Math.abs(x) < hw - 0.05) || ((n === '+x' || n === '-x') && z > -hl + 0.13 && z < hl * 0.18)) ? 1 : 0);
+  const P = [{ g: ssGeo(m, [c, GLASS], lv), c: null }];
+  P.push({ g: new THREE.PlaneGeometry(W * 0.86, cl * 0.86).rotateX(-Math.PI / 2).translate(0, h0 + ch * 0.22, cz), c: '#08090b' });
+  for (const s of [-1, 1]) {
+    if (lights) P.push(ssEll(0.17, 0.085, 0.05, s * (hw - 0.3), h0 + ch * 0.2, cz - hl + 0.01, '#fff6c8', lv, -1));
+    P.push({ g: ssChamfer(0.07, 0.3, 0.16, 0.02).translate(s * (hw + 0.12), h0 + ch * 0.66, cz - hl + 0.12), c: '#15181c' }, { g: ssChamfer(0.14, 0.03, 0.03, 0.008).translate(s * (hw + 0.05), h0 + ch * 0.76, cz - hl + 0.12), c: '#15181c' });
+  }
+  P.push(ssPlate(W * 0.55, ch * 0.13, 0, h0 + ch * 0.34, cz - hl - 0.012, '#15181c'), { g: ssChamfer(W * 0.98, 0.18, 0.16, 0.04).translate(0, h0 + 0.02, cz - hl + 0.02), c: '#3b3f45' });
+  return P;
+}
+// ميكروباص/فان: جسم واحد كبوته قصير ومايل
+function ssVan(c, lv) {
+  const W = 1.95, h0 = 0.3, H = 2.0, z0 = -1.7, z1 = 3.5, hw = W / 2, Z = [z0, z0 + 0.14, -1.0 - 0.42, -0.62, 0.35, 0.45, 1.9, 2.0, z1 - 0.12, z1];
+  const m = ssGrid([-hw, -hw + 0.12, 0, hw - 0.12, hw], [0, 0.12, 1.02, 1.62, H], Z, (x, y, z) => { const t = clamp((y - 0.95) / (H - 0.95), 0, 1), f = z < -0.9 ? (z < -1.5 ? 1 : 0.75) : z < -0.5 ? 0.3 : 0; return [x * (1 - 0.09 * t) * (z === z0 ? 0.95 : 1), h0 + y + (y === H ? (1 - (x / hw) ** 2) * 0.04 : 0), z + f * t * 0.62]; },
+    (x, y, z, n) => y > 1.02 && y < 1.62 && ((n === '-z' && Math.abs(x) < hw - 0.05) || (n === '+z' && Math.abs(x) < hw - 0.05) || ((n === '+x' || n === '-x') && z > -1.42 && z < z1 - 0.12)) ? ((z > 0.35 && z < 0.45) || (z > 1.9 && z < 2.0) ? 2 : 1) : 0);
+  const P = [{ g: ssGeo(m, [c, GLASS, '#0c0f13'], lv), c: null }, { g: new THREE.PlaneGeometry(W * 0.86, 4.6).rotateX(-Math.PI / 2).translate(0, 0.85, 0.9), c: '#08090b' }];
+  for (const s of [-1, 1]) P.push(ssEll(0.18, 0.08, 0.05, s * 0.68, 0.78, z0 + 0.01, '#fff6c8', lv, -1), ssEll(0.07, 0.2, 0.05, s * 0.82, 0.95, z1 - 0.01, '#c0392b', lv, 1), ssEll(0.06, 0.11, 0.05, s * (hw + 0.06), 1.4, -1.1, '#15181c', lv));
+  P.push(ssPlate(1.0, 0.13, 0, 0.62, z0 - 0.012, '#15181c'), { g: ssChamfer(1.9, 0.16, 0.14, 0.04).translate(0, 0.4, z0 + 0.03), c: '#3b3f45' });
+  for (const z of [-1.0, 2.6]) for (const s of [-1, 1]) { const a = new THREE.CylinderGeometry(0.42, 0.42, 0.02, 20); a.rotateZ(Math.PI / 2); a.translate(s * (hw + 0.002), 0.37, z); P.push({ g: a, c: '#15181c' }); }
+  return P;
+}
+// القطع العادية وانت بتبني مجسم ناعم: الصندوق حوافه بتتلف، والعجل يبقى كاوتش وجنط، والأسطوانة حروفها مشطوفة
+function ssPartB(w, h, d, x, y, z, c, rx) { const mn = Math.min(w, h, d), g = ssBox(w, h, d, clamp(mn * 0.2, 0.012, 0.13), SSL, c); if (rx) g.rotateX(rx); g.translate(x, y, z); return { g, c }; }
+function ssPartC(r, len, x, y, z, c, axis, seg) {
+  if (c === TIRE && r > 0.18) { const g = ssWheel(r, len, SSL); if (axis === 'z') g.rotateY(Math.PI / 2); else if (x < 0) g.rotateY(Math.PI); g.translate(x, y, z); return { g, c: null }; }
+  const b = Math.min(r * 0.18, len * 0.2), n = Math.max(seg, r > 0.4 ? 24 : 12), h = len / 2, q = 0.7071;
+  const prof = [[0.0001, -h, 0, -1], [r - b, -h, 0, -1], [r, -h + b, 1, 0], [r, h - b, 1, 0], [r - b, h, 0, 1], [0.0001, h, 0, 1]], pos = [], nor = [], idx = [];
+  for (let i = 0; i <= n; i++) { const t = i / n * Math.PI * 2, C = Math.cos(t), S = Math.sin(t); for (const [R, Y, a, e] of prof) { pos.push(C * R, Y, S * R); nor.push(C * a, e, S * a); } }
+  for (let i = 0; i < n; i++) for (let j = 0; j < 5; j++) { const o = i * 6 + j; idx.push(o, o + 1, o + 6, o + 6, o + 1, o + 7); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx);
+  if (axis === 'x') g.rotateZ(Math.PI / 2); else if (axis === 'z') g.rotateX(Math.PI / 2);
+  g.translate(x, y, z); return { g, c };
+}
+// جسم انسيابي وجناح (طيارات)
+const ssTubeP = (st, n, cols, slot, lv) => ({ g: ssGeo(ssTube(st, n, slot), cols, lv), c: null });
+// جناح: نص الطول، عرضه عند الجسم وعند الطرف، رجوع الطرف لورا، التخانة. axis 'x' أفقي أو 'y' رأسي (ديل)
+function ssWing(half, cr, ct, sweep, th, x, y, z, c, lv, up) {
+  const m = ssGrid(up ? [-th / 2, th / 2] : [-half, -half * 0.96, -half * 0.5, 0, half * 0.5, half * 0.96, half], up ? [0, half * 0.5, half * 0.94, half] : [-th / 2, th / 2], [-0.5, -0.36, 0.1, 0.46, 0.5], (a, b, k) => {
+    const t = up ? b / half : Math.abs(a) / half, ch = cr + (ct - cr) * t, zz = z + sweep * t + k * ch, f = Math.max(0.12, 1 - Math.pow(Math.abs(k + 0.12) * 1.9, 2)) * (1 - t * 0.45);
+    return up ? [x + a * f, y + b, zz] : [x + a, y + b * f, zz]; });
+  return { g: ssGeo(m, [c], lv), c: null };
+}
+// بناء مجسم بمستوى معين (pB / pC / cab / carParts بيبصوا على SSL)
+const ssBuild = (lv, fn) => { const o = SSL; SSL = lv; try { return fn(); } finally { SSL = o; } };
+// ----- موديلات ليها قفص مخصوص (الباقي بيتنعّم لوحده من pB / pC) -----
+function ssPickup(c, cl, cz, b0, b1, rw) {
+  const z1 = cz + cl / 2 + 0.07, P = ssCarParts({ L: z1 + 2.0, W: 1.85, h0: 0.35, bh: 0.52, ch: 0.68, cl, cz, zc: (z1 - 2.0) / 2, wr: 0.38, wz: [-1.4] }, c, SSL).P, m = (b0 + b1) / 2, L = b1 - b0;
+  P.push(pB(0.95, 0.24, L + 0.3, 0, 0.55, m - 0.1, STEEL), pB(1.85, 0.1, L, 0, 0.8, m, c), pB(1.85, 0.45, 0.08, 0, 1.05, b1, c), pB(1.8, 0.14, 0.12, 0, 0.62, b1 + 0.04, STEEL));
+  for (const s of [-1, 1]) P.push(pB(0.08, 0.5, L, s * 0.89, 1.03, m, c), ssEll(0.07, 0.13, 0.04, s * 0.8, 1.02, b1 + 0.03, '#c0392b', SSL, 1));
+  wheels(P, 1.85, 0.38, [rw]); return P;
+}
+const FLEET_SS = {
+  van: c => { const P = ssVan(c, SSL); wheels(P, 1.95, 0.36, [-1.0, 2.6]); return P; },
+  pickup: c => ssPickup(c, 1.9, -0.15, 0.8, 2.8, 2.0), pickup2: c => ssPickup(c, 2.8, 0.25, 1.65, 3.25, 2.4),
+  mixer: c => { const P = []; cab(P, 2.5, 0.75, 1.7, 2.0, -0.1, '#e67e22'); P.push(pB(1.8, 0.45, 6.0, 0, 0.85, 3.2, STEEL));
+    const g = ssGeo(ssTube([[-2.2, 0, 0.62, 0.62], [-1.9, 0, 0.8, 0.8], [-0.4, 0, 1.2, 1.2], [0.5, 0, 1.24, 1.24], [2.0, 0, 0.72, 0.72], [2.25, 0, 0.6, 0.6]], 12, (z) => z > -0.4 && z < 0.5 ? 1 : 0), [c, '#c0392b'], SSL); g.rotateX(-0.18); g.translate(0, 2.35, 3.7);
+    P.push({ g, c: null }, pB(0.5, 0.5, 0.6, 0, 2.75, 6.1, STEEL), pB(0.35, 0.1, 1.1, 0, 2.1, 6.5, STEEL, 0.7)); wheels(P, 2.5, 0.55, [-0.2, 4.4, 5.6], 0.55, 0.45); return P; },
+  scooter: c => { const P = [], lv = SSL, up = (st, cols, rx) => { const g = ssGeo(ssTube(st, 8), cols, lv); if (rx) g.rotateX(rx); return g; };
+    P.push({ g: up([[-0.15, 0.62, 0.1, 0.16], [0.05, 0.62, 0.2, 0.22], [0.6, 0.66, 0.23, 0.2], [0.98, 0.76, 0.12, 0.1]], [c]), c: null }, pB(0.32, 0.08, 0.55, 0, 0.36, -0.25, '#2b2b2b'));
+    P.push({ g: ssBox(0.36, 0.13, 0.72, 0.06, 1).translate(0, 0.88, 0.36), c: '#111' });
+    P.push({ g: ssGeo(ssGrid([-0.22, -0.13, 0.13, 0.22], [0, 0.12, 0.6, 0.78], [-0.05, 0.05], (x, y, z) => [x * (y > 0.5 ? 0.8 : 1), 0.33 + y, -0.52 + z + (x * x) * 1.6 + y * 0.1]), [c], lv), c: null });
+    P.push(ssEll(0.17, 0.11, 0.13, 0, 1.13, -0.5, c, lv), ssEll(0.09, 0.07, 0.05, 0, 1.12, -0.62, '#fff6c8', lv), pC(0.02, 0.62, 0, 1.17, -0.46, '#222'), pB(0.13, 0.045, 0.045, 0.27, 1.17, -0.46, '#111'), pB(0.13, 0.045, 0.045, -0.27, 1.17, -0.46, '#111'));
+    P.push(pB(0.05, 0.5, 0.05, 0.09, 0.5, -0.64, '#8a9096', 0.2), pB(0.05, 0.5, 0.05, -0.09, 0.5, -0.64, '#8a9096', 0.2), ssEll(0.1, 0.05, 0.03, 0, 0.72, 0.97, '#c0392b', lv));
+    P.push(pC(0.28, 0.12, 0, 0.28, -0.7, TIRE), pC(0.28, 0.12, 0, 0.28, 0.75, TIRE)); return P; },
+  moto250: c => { const P = [], lv = SSL;
+    P.push({ g: ssGeo(ssTube([[-0.62, 0.98, 0.08, 0.06], [-0.5, 1.0, 0.18, 0.15], [-0.15, 0.98, 0.2, 0.17], [0.1, 0.92, 0.1, 0.09], [0.2, 0.9, 0.06, 0.05]], 8), [c], lv), c: null });   // التانك
+    P.push({ g: ssGeo(ssGrid([-0.14, -0.05, 0.05, 0.14], [-0.05, 0.05], [0, 0.12, 0.55, 0.72], (x, y, z) => [x * (z > 0.5 ? 0.7 : 1), 0.95 + y + z * z * 0.25, 0.08 + z]), ['#151515'], lv), c: null }, ssEll(0.1, 0.06, 0.16, 0, 1.0, 0.86, c, lv));
+    P.push(pB(0.3, 0.36, 0.42, 0, 0.6, 0.02, '#5a6068'), pC(0.13, 0.36, 0, 0.72, -0.12, '#8a9096', 'x'), pC(0.045, 0.75, 0.2, 0.42, 0.5, '#aeb4ba', 'z'), pB(0.09, 0.07, 0.75, 0, 0.5, 0.45, '#2b2b2b'));
+    for (const s of [-1, 1]) P.push(pB(0.045, 0.75, 0.045, s * 0.11, 0.7, -0.72, '#8a9096', 0.32), pB(0.13, 0.05, 0.05, s * 0.32, 1.14, -0.52, '#111'), pB(0.045, 0.05, 0.6, s * 0.12, 0.4, 0.55, '#3b3f45'));
+    P.push(pC(0.018, 0.7, 0, 1.14, -0.52, '#222'), ssEll(0.12, 0.12, 0.09, 0, 1.0, -0.72, '#fff6c8', lv), ssEll(0.13, 0.13, 0.1, 0, 1.0, -0.69, c, lv), ssEll(0.07, 0.04, 0.03, 0, 0.98, 1.0, '#c0392b', lv));
+    P.push({ g: ssGeo(ssGrid([-0.08, 0.08], [-0.012, 0.012], [-0.3, -0.1, 0.1, 0.3], (x, y, z) => [x, 0.72 + y - z * z * 0.7, -0.85 + z]), [c], lv), c: null });
+    P.push(pC(0.33, 0.14, 0, 0.33, -0.85, TIRE), pC(0.33, 0.16, 0, 0.33, 0.85, TIRE)); return P; },
+};
+// جنزير: حلقة ملفوفة من قدام وورا وجواها عجل
+function ssTrack(P, W, L, h, y, zc, wd, c, rim) {
+  for (const s of [-1, 1]) {
+    const x = s * (W / 2 - wd / 2), hl = L / 2;
+    const m = ssGrid([-wd / 2, -wd / 2 + 0.06, wd / 2 - 0.06, wd / 2], [-h / 2, -h * 0.2, h * 0.2, h / 2], [-hl, -hl + h * 0.35, -hl + h * 0.9, 0, hl - h * 0.9, hl - h * 0.35, hl], (a, b, k) => { const e = Math.max(0, Math.abs(k) - (hl - h * 0.9)) / (h * 0.9), t = e > 0.95 ? 0.5 : e > 0.5 ? 0.84 : 1; return [x + a, y + (b < 0 ? b * t + e * h * 0.12 : b * t), zc + k]; });
+    P.push({ g: ssGeo(m, [c], SSL), c: null });
+    const n = Math.round(L / 1.15), r = h * 0.36;
+    for (let i = 0; i < n; i++) { const g = ssPartC(r, 0.06, 0, 0, 0, rim, 'x', 14).g; g.translate(x + s * (wd / 2 + 0.005), y - h * 0.08, zc - hl + h * 0.75 + i * (L - h * 1.5) / (n - 1)); P.push({ g, c: rim }); }
+  }
+}
+// بدن مدرع: الوش مايل من فوق وتحت (nose = قد إيه بيرجع)
+const ssHull = (W, h, L, y, zc, nose, side, c, lv, rear = 0.15) => { const hw = W / 2, hh = h / 2, hl = L / 2; return { g: ssGeo(ssGrid([-hw, -hw + 0.1, hw - 0.1, hw], [-hh, -hh * 0.55, hh * 0.1, hh * 0.82, hh], [-hl, -hl + 0.12, -hl + nose, hl - 0.5, hl - 0.1, hl], (a, b, k) => {
+  const f = k < -hl + 0.2 ? 1 : 0, r = k > hl - 0.2 ? 1 : 0, up = Math.max(0, b / hh - 0.1) / 0.9, dn = Math.max(0, -b / hh - 0.0);
+  return [a * (1 - side * Math.max(0, b / hh)), y + b, zc + k + f * (up * nose * 0.82 + dn * nose * 0.45) - r * up * rear]; }), [c], lv), c: null }; };
+Object.assign(FLEET_SS, {
+  trike: c => { const P = [], lv = SSL;
+    P.push({ g: ssGeo(ssTube([[-0.75, 0.95, 0.1, 0.1], [-0.55, 0.92, 0.2, 0.2], [0.0, 0.85, 0.22, 0.2], [0.35, 0.78, 0.2, 0.16], [0.5, 0.76, 0.12, 0.1]], 8), [c], lv), c: null }, { g: ssBox(0.4, 0.12, 0.6, 0.05, 1).translate(0, 1.02, 0.12), c: '#111' });
+    P.push(pB(0.34, 0.32, 0.5, 0, 0.55, 0.05, '#5a6068'), pB(0.1, 0.08, 1.6, 0, 0.55, 0.9, '#2b2b2b'), pC(0.018, 0.72, 0, 1.17, -0.68, '#222'), ssEll(0.12, 0.12, 0.09, 0, 1.03, -0.86, '#fff6c8', lv));
+    for (const s of [-1, 1]) P.push(pB(0.05, 0.8, 0.05, s * 0.1, 0.68, -0.8, '#8a9096', 0.22), pB(0.13, 0.05, 0.05, s * 0.32, 1.17, -0.68, '#111'), pB(0.06, 0.45, 1.6, s * 0.62, 1.0, 1.3, c), ssEll(0.07, 0.05, 0.03, s * 0.5, 0.86, 2.14, '#c0392b', lv));
+    P.push(pB(1.3, 0.12, 1.6, 0, 0.75, 1.3, c), pB(1.3, 0.45, 0.06, 0, 1.0, 2.1, c), pB(1.3, 0.35, 0.05, 0, 0.98, 0.52, c), pC(0.3, 0.12, 0, 0.3, -0.9, TIRE)); wheels(P, 1.3, 0.3, [1.4], 0.3, 0.14); return P; },
+  excav: c => { const P = []; ssTrack(P, 3.2, 4.6, 0.9, 0.47, 0.6, 0.7, '#2b2b2b', '#5d6772'); P.push(pB(1.7, 0.4, 2.6, 0, 0.6, 0.6, '#3b3f45'));
+    P.push(ssHull(2.6, 1.1, 3.4, 1.55, 0.9, 0.3, 0.05, c, SSL, 0.5)); P.push(ssCab(1.15, 2.05, 1.65, 1.5, -0.1, c, SSL, false)[0]);
+    P.push(pB(0.5, 0.5, 4.2, 0.95, 3.0, -2.1, c, 0.45), pB(0.4, 0.4, 2.8, 0.95, 2.4, -4.6, c, -0.6), pC(0.09, 2.2, 0.95, 2.35, -1.3, '#aeb4ba', 'z'));
+    P.push({ g: ssGeo(ssGrid([-0.55, -0.45, 0.45, 0.55], [-0.4, -0.2, 0.25, 0.4], [-0.4, -0.2, 0.2, 0.4], (x, y, z) => [x + 0.95, 1.0 + y + (z < -0.3 ? -0.12 : 0), -5.4 + z * (1 + y * 0.5)]), [STEEL], SSL), c: null }); return P; },
+});
+const MIL_SS = {
+  jeep: () => { const { P } = ssCarParts({ L: 4.2, W: 1.9, h0: 0.5, bh: 0.7, ch: 0.68, cl: 1.95, cz: 0.45, zc: 0, wr: 0.42, wz: [-1.4, 1.4] }, CAMO, SSL); P.push(pC(0.42, 0.3, 0, 1.15, 2.2, TIRE, 'z')); return P; },
+  apc: () => { const P = [ssHull(2.6, 1.4, 6.6, 1.25, 0, 1.3, 0.12, CAMO, SSL, 0.3), ssHull(2.0, 0.42, 4.2, 2.12, 0.5, 0.5, 0.12, CAMO2, SSL), { g: ssGeo(ssTube([[-0.55, 0, 0.35, 0.18], [-0.3, 0, 0.52, 0.28], [0.35, 0, 0.55, 0.28], [0.6, 0, 0.4, 0.2]], 8), [DARKM], SSL).translate(0, 2.52, -0.6), c: null }, pC(0.055, 1.5, 0, 2.58, -1.75, '#222', 'z')];
+    for (let i = 0; i < 4; i++) for (const s of [-1, 1]) P.push(pC(0.55, 0.45, s * 1.12, 0.55, -2.4 + i * 1.6, TIRE)); for (const s of [-1, 1]) P.push(ssEll(0.12, 0.08, 0.05, s * 0.95, 1.35, -3.2, '#fff6c8', SSL));  return P; },
+  tank_old: () => { const P = [ssHull(3.0, 0.95, 6.4, 1.02, 0, 1.4, 0.05, CAMO, SSL)]; ssTrack(P, 3.4, 6.6, 0.9, 0.55, 0, 0.62, '#22281a', '#4b5320');
+    P.push(ssEll(1.38, 0.92, 1.6, 0, 1.48, 0.4, CAMO2, SSL), pC(0.11, 4.2, 0, 1.95, -3.0, '#2a2f22', 'z'), pC(0.16, 0.6, 0, 1.95, -3.6, '#2a2f22', 'z'), pC(0.32, 0.22, 0.5, 2.36, 0.6, DARKM, 'y'), pB(0.06, 0.1, 0.9, 0.5, 2.52, 1.1, '#222')); return P; },
+  tank: () => { const P = [ssHull(3.4, 0.95, 7.6, 1.08, 0, 1.7, 0.04, '#7a6f4f', SSL)]; ssTrack(P, 3.8, 7.8, 1.0, 0.55, 0, 0.66, '#2a2a22', '#6e6445');
+    const hw = 1.45; P.push({ g: ssGeo(ssGrid([-hw, -hw + 0.12, 0, hw - 0.12, hw], [0, 0.42, 0.82, 0.9], [-2.6, -2.4, -0.9, 1.9, 2.4], (x, y, z) => { const f = z < -2 ? 1 : 0; return [x * (f ? 0.42 : 1) * (1 - y * 0.16), 1.55 + y * (f ? 0.72 : 1) + (f && y < 0.1 ? 0.14 : 0), z + 0.5]; }), ['#6e6445'], SSL), c: null });
+    for (const s of [-1, 1]) P.push(ssHull(0.36, 0.5, 5.4, 1.15, 0.3, 0.4, 0, '#6e6445', SSL)), P[P.length - 1].g.translate(s * 1.78, 0, 0);
+    P.push(pC(0.13, 5.6, 0, 2.05, -4.3, '#3a3528', 'z'), pC(0.2, 0.7, 0, 2.05, -4.6, '#3a3528', 'z'), pC(0.18, 0.4, 0, 2.05, -7.0, '#3a3528', 'z'), pC(0.36, 0.26, -0.7, 2.5, 1.5, '#3a3528', 'y'), pB(0.35, 0.32, 0.4, 0.7, 2.55, 1.6, '#3a3528'), pB(0.07, 0.07, 1.0, -0.7, 2.68, 1.4, '#222')); return P; },
+  spg: () => { const P = [ssHull(3.2, 0.95, 7.0, 1.02, 0, 1.5, 0.05, CAMO, SSL)]; ssTrack(P, 3.5, 7.2, 0.9, 0.55, 0, 0.62, '#22281a', '#4b5320');
+    P.push(ssHull(3.0, 1.6, 3.8, 2.25, 1.2, 0.8, 0.13, CAMO2, SSL, 0.25), pC(0.16, 6.5, 0, 2.6, -2.6, '#2a2f22', 'z'), pC(0.26, 0.7, 0, 2.6, -5.6, '#2a2f22', 'z'), pC(0.34, 0.24, 0.8, 3.1, 1.0, DARKM, 'y')); return P; },
+  aa: () => { const P = [ssHull(3.0, 1.0, 7.0, 1.05, 0, 1.4, 0.05, CAMO, SSL)]; ssTrack(P, 3.3, 7.2, 0.9, 0.55, 0, 0.62, '#22281a', '#4b5320'); P.push(ssHull(2.2, 1.0, 2.6, 2.0, 0.8, 0.5, 0.15, CAMO2, SSL));
+    for (const s of [-1, 1]) P.push(pB(0.72, 0.72, 3.2, s * 0.72, 2.9, 0.4, '#5a6648', -0.6)); P.push(pB(1.6, 1.0, 0.12, 0, 3.1, 2.2, '#9aa3a8'), pC(0.12, 0.9, 0, 2.7, 2.1, '#5d6772', 'y')); return P; },
+  mlrs: () => { const P = []; P.push(...ssCab(2.5, 0.75, 1.35, 2.3, -2.65, CAMO2, SSL)); P.push(pB(1.7, 0.4, 7.4, 0, 0.8, 0.2, '#2a2f22'), pB(2.4, 1.2, 4.4, 0, 2.2, 1.6, CAMO, -0.25));
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) { const g = new THREE.CylinderGeometry(0.2, 0.2, 0.06, 14); g.rotateX(Math.PI / 2); g.translate(-0.81 + i * 0.54, -0.27 + j * 0.54, -2.21); g.rotateX(-0.25); g.translate(0, 2.2, 1.6); P.push({ g, c: '#15181c' }); }
+    for (let i = 0; i < 4; i++) for (const s of [-1, 1]) P.push(pC(0.55, 0.4, s * 1.1, 0.55, -3 + i * 1.9, TIRE)); return P; },
+  drone: () => [ssTubeP([[-1.42, 0.92, 0.06, 0.06], [-1.25, 0.94, 0.22, 0.17], [-0.75, 0.94, 0.26, 0.19], [0.5, 0.9, 0.18, 0.13], [1.4, 0.9, 0.05, 0.05]], 8, [AIRG], null, SSL), ssWing(2.5, 0.6, 0.32, 0.06, 0.07, 0, 0.98, 0.1, AIRG, SSL), ssWing(0.8, 0.4, 0.24, 0.1, 0.05, 0, 0.95, 1.2, AIRG, SSL), ssWing(0.6, 0.48, 0.26, 0.12, 0.05, 0, 0.95, 1.2, AIRG, SSL, true), ssEll(0.1, 0.1, 0.1, 0, 0.74, -1.0, '#222', SSL), pC(0.03, 0.8, 0, 0.42, -0.3, '#222', 'y')],
+  adrone: () => { const c = '#5c6670', P = [ssTubeP([[-2.1, 1.02, 0.08, 0.08], [-1.85, 1.05, 0.33, 0.26], [-1.1, 1.06, 0.38, 0.28], [0.8, 1.0, 0.27, 0.2], [2.0, 1.0, 0.08, 0.08]], 8, [c], null, SSL), ssWing(3.5, 0.85, 0.42, 0.1, 0.1, 0, 1.08, 0.2, c, SSL), ssWing(1.1, 0.5, 0.3, 0.14, 0.06, 0, 1.08, 1.7, c, SSL), ssWing(0.8, 0.6, 0.32, 0.16, 0.07, 0, 1.05, 1.7, c, SSL, true), ssEll(0.13, 0.13, 0.13, 0, 0.78, -1.5, '#222', SSL), pC(0.04, 0.9, 0, 0.46, -0.4, '#222', 'y')];
+    for (const s of [-1, 1]) P.push(ssTubeP([[-0.52, 0, 0.01, 0.01], [-0.35, 0, 0.07, 0.07], [0.4, 0, 0.07, 0.07], [0.5, 0, 0.05, 0.05]], 8, ['#c0392b'], null, 1)), P[P.length - 1].g.translate(s * 1.6, 0.88, 0); return P; },
+  theli: () => { const P = [ssTubeP([[-4.15, 1.72, 0.3, 0.3], [-3.95, 1.75, 0.72, 0.62], [-3.2, 1.86, 1.05, 0.95, 0.25], [-2.1, 1.92, 1.12, 1.05, 0.4], [1.6, 1.95, 1.12, 1.04, 0.4], [3.0, 2.12, 0.86, 0.8, 0.2], [4.3, 2.36, 0.38, 0.36], [8.2, 2.46, 0.18, 0.22], [8.6, 2.46, 0.08, 0.1]], 12, [CAMO, GLASS, CAMO2], (z, a) => z < -2.1 && z > -4.0 && a > 20 && a < 165 ? 1 : z > 3.6 ? 2 : 0, SSL),
+    ssWing(1.5, 1.2, 0.7, 0.55, 0.12, 0, 2.4, 7.9, CAMO2, SSL, true), ssWing(1.1, 0.6, 0.4, 0.1, 0.09, 0, 2.5, 7.2, CAMO2, SSL), ssEll(0.6, 0.36, 1.5, 0, 2.95, 0.4, CAMO, SSL), pC(0.15, 0.6, 0, 3.2, 0, '#222', 'y')];
+    for (const s of [-1, 1]) { P.push(pC(0.06, 4.6, s * 1.15, 0.12, 0, '#222', 'z')); for (const z of [-1.2, 1.2]) P.push(pB(0.07, 0.95, 0.07, s * 1.05, 0.55, z, '#222')); } return P; },
+  aheli: () => { const c = '#3e4a38', P = [ssTubeP([[-3.6, 1.62, 0.12, 0.14], [-3.3, 1.7, 0.42, 0.46], [-2.4, 1.82, 0.6, 0.76, 0.2], [-0.4, 1.9, 0.68, 0.84, 0.25], [1.8, 1.96, 0.62, 0.78, 0.2], [3.1, 2.1, 0.38, 0.42], [5.2, 2.2, 0.23, 0.25], [8.1, 2.3, 0.13, 0.17], [8.45, 2.3, 0.05, 0.07]], 12, [c], null, SSL),
+    ssTubeP([[-3.25, 2.22, 0.1, 0.08], [-2.95, 2.36, 0.4, 0.36], [-2.3, 2.52, 0.5, 0.56], [-1.4, 2.6, 0.44, 0.46], [-0.7, 2.55, 0.12, 0.14]], 10, [GLASS], null, SSL), ssWing(2.0, 0.95, 0.6, 0.12, 0.14, 0, 1.6, 0.35, c, SSL), ssWing(1.35, 1.0, 0.55, 0.5, 0.11, 0, 2.3, 7.9, c, SSL, true), ssWing(1.0, 0.5, 0.35, 0.1, 0.07, 0, 2.35, 7.3, c, SSL), pC(0.14, 0.6, 0, 2.85, 0, '#222', 'y'), pC(0.06, 1.6, 0, 1.0, -3.0, '#222', 'z'), ssEll(0.2, 0.2, 0.25, 0, 1.12, -2.7, '#222', SSL)];
+    for (const s of [-1, 1]) P.push(ssTubeP([[-1.0, 0, 0.16, 0.16], [-0.7, 0, 0.3, 0.28], [0.8, 0, 0.28, 0.27], [1.3, 0, 0.14, 0.14]], 8, [c], null, SSL), pC(0.17, 1.4, s * 1.35, 1.38, 0.3, '#2a2f22', 'z'), pC(0.1, 1.5, s * 1.85, 1.4, 0.35, '#5a6048', 'z'), pC(0.22, 0.14, s * 0.75, 0.32, 1.5, TIRE), pB(0.08, 0.9, 0.08, s * 0.62, 0.75, 1.3, '#222')), P[P.length - 5].g.translate(s * 0.72, 2.45, 0.8); return P; },
+  jet_old: () => { const c = '#8a949c', w = '#7d878f', P = [ssTubeP([[-8.45, 1.8, 0.03, 0.03], [-7.9, 1.8, 0.2, 0.2], [-6.8, 1.8, 0.48, 0.48], [-5.0, 1.8, 0.68, 0.68], [-1, 1.8, 0.74, 0.74], [3.5, 1.8, 0.72, 0.72], [5.6, 1.8, 0.6, 0.6], [6.0, 1.8, 0.54, 0.54]], 12, [c, '#2b2f33'], (z, a, j) => j === 7 && a < 0 ? 1 : 0, SSL),
+    ssTubeP([[-4.9, 2.3, 0.08, 0.06], [-4.45, 2.42, 0.32, 0.28], [-3.6, 2.5, 0.4, 0.52], [-2.6, 2.45, 0.32, 0.36], [-1.6, 2.4, 0.08, 0.08]], 10, [GLASS], null, SSL), ssWing(4.5, 3.9, 0.9, 1.6, 0.17, 0, 1.72, 0.7, w, SSL), ssWing(1.9, 1.5, 0.7, 0.8, 0.12, 0, 1.85, 5.1, w, SSL), ssWing(2.1, 2.2, 0.9, 1.1, 0.15, 0, 2.35, 4.5, w, SSL, true)];
+    for (const [x, z] of [[-1.4, 1.5], [1.4, 1.5], [0, -4.5]]) P.push(pC(0.06, 1.3, x, 0.9, z, '#333', 'y'), pC(0.28, 0.2, x, 0.3, z, TIRE)); return P; },
+  jet: () => { const c = '#6f7a84', w = '#66717a', P = [ssTubeP([[-9.85, 1.82, 0.03, 0.03], [-9.0, 1.83, 0.26, 0.2], [-7.2, 1.88, 0.6, 0.44], [-4.6, 1.95, 0.86, 0.6, 0.15], [-1.6, 1.95, 1.28, 0.6, 0.35], [3.0, 1.92, 1.36, 0.56, 0.4], [6.2, 1.9, 1.12, 0.46, 0.4], [7.0, 1.9, 1.0, 0.4, 0.4]], 12, [c], null, SSL),
+    ssTubeP([[-6.3, 2.2, 0.08, 0.06], [-5.7, 2.36, 0.36, 0.3], [-4.4, 2.5, 0.47, 0.72], [-3.0, 2.45, 0.4, 0.42], [-1.4, 2.4, 0.1, 0.1]], 10, [GLASS], null, SSL), ssWing(5.5, 4.8, 1.3, 1.7, 0.18, 0, 1.8, 1.3, w, SSL), ssWing(2.5, 1.9, 0.8, 0.9, 0.12, 0, 1.88, 6.0, w, SSL)];
+    for (const s of [-1, 1]) { const f = ssWing(2.0, 2.0, 0.9, 1.0, 0.13, 0, 0, 0, w, SSL, true); f.g.rotateZ(-s * 0.35); f.g.translate(s * 0.95, 2.2, 5.0); P.push(f, pC(0.42, 0.5, s * 0.5, 1.9, 7.1, '#2b2f33', 'z'), pB(0.4, 0.66, 2.4, s * 1.06, 1.84, -1.5, c), pB(0.3, 0.52, 0.03, s * 1.06, 1.84, -2.71, '#15181c')); }
+    for (const [x, z] of [[-1.5, 1.8], [1.5, 1.8], [0, -5.0]]) P.push(pC(0.06, 1.4, x, 0.9, z, '#333', 'y'), pC(0.3, 0.22, x, 0.3, z, TIRE)); return P; },
+  cargo: () => { const c = '#7f8c7a', w = '#768270', P = [ssTubeP([[-11.5, 3.25, 0.25, 0.25], [-11.0, 3.35, 0.95, 0.9], [-9.7, 3.5, 1.6, 1.55], [-7.4, 3.6, 1.95, 1.92], [4.0, 3.6, 1.95, 1.92], [7.2, 3.95, 1.5, 1.45], [10.6, 4.6, 0.7, 0.75], [11.7, 4.85, 0.22, 0.3]], 14, [c, GLASS], (z, a) => z > -11 && z < -9.7 && a > 30 && a < 155 ? 1 : 0, SSL),
+    ssWing(15, 4.6, 1.9, 0.9, 0.5, 0, 5.15, -1.2, w, SSL), ssWing(5, 2.7, 1.3, 0.8, 0.26, 0, 5.4, 9.6, w, SSL), ssWing(4.9, 3.8, 1.9, 1.7, 0.32, 0, 4.9, 9.0, w, SSL, true)];
+    for (const s of [-1, 1]) { for (const x of [5.5, 10]) { P.push(ssTubeP([[-1.9, 0, 0.2, 0.2], [-1.5, 0, 0.55, 0.55], [-0.4, 0, 0.72, 0.72], [0.9, 0, 0.6, 0.6], [1.7, 0, 0.3, 0.3]], 10, ['#4a5446'], null, SSL)); P[P.length - 1].g.translate(s * x, 4.4, -2.0); } P.push(ssEll(0.5, 0.6, 2.2, s * 1.75, 2.2, 1, c, SSL)); }
+    for (const [x, z] of [[-2, 1], [2, 1], [0, -8]]) P.push(pC(0.5, 0.4, x, 0.5, z, TIRE), pB(0.16, 1.2, 0.16, x * 0.94, 1.2, z, '#333')); return P; },
+};
+
+// ----- في المشهد: كل مجسم ناعم فاكر إزاي يتبني، فلو المستوى اتغير من الإعدادات بيتبني من جديد في مكانه -----
+let ssApplied = null;
+function ssMesh(mk, mat) { const l = ssLv(); if (ssApplied === null) ssApplied = l; const m = new THREE.Mesh(mk(l), mat); m.__ss = mk; return m; }
+function ssRefresh() {
+  const l = ssLv(); if (ssApplied === null || l === ssApplied) return; ssApplied = l;
+  if (INST.on) { instOff(); INST.on = false; }
+  const roots = [scene]; if (typeof cnVis !== 'undefined' && cnVis.group && !cnVis.group.parent) roots.push(cnVis.group);
+  for (const r of roots) r.traverse(o => { if (!o.__ss) return; const old = o.geometry; o.geometry = o.__ss(l); o.__iseen = false; if (!old.__keep && old !== o.geometry) old.dispose(); });
+}
+// مجسمات بتتكرر: نبنيها مرة واحدة لكل مستوى
+const _ssC = new Map();
+function ssKeep(key, mk) { return lv => { const k = key + '@' + lv; let g = _ssC.get(k); if (!g) { g = mk(lv); g.__keep = true; _ssC.set(k, g); } return g; }; }
+const ssPlain = g => { g.deleteAttribute('color'); return g; };
+const fleetMat = () => { if (!FLEET_MAT) FLEET_MAT = new THREE.MeshLambertMaterial({ vertexColors: true }); return FLEET_MAT; };
+const partsGeo = P => { fleetMat(); return mergeGeos(P).geometry; };
+// صندوق ناعم بدل boxMesh (عفش، كنب، دكك…)
+const ssSoft = (w, h, d, mat, r) => ssMesh(ssKeep('box' + [w, h, d, r], lv => { if (!lv) return new THREE.BoxGeometry(w, h, d); const g = ssBox(w, h, d, r || clamp(Math.min(w, h, d) * 0.22, 0.008, 0.06), Math.min(w, h, d) < 0.12 ? 1 : lv); if (g.attributes.color) ssPlain(g); return g; }), mat);
+// مخدة / شلتة: منفوخة من النص ورفيعة من الحروف
+const ssPuff = (w, h, d, mat, k = 0.45) => ssMesh(ssKeep('puff' + [w, h, d, k], lv => { if (!lv) return new THREE.BoxGeometry(w, h, d);
+  const t = [-0.5, -0.4, 0, 0.4, 0.5]; return ssPlain(ssGeo(ssGrid(t, [-0.5, 0.5], t, (x, y, z) => { const e = Math.max(Math.abs(x), Math.abs(z)); return [x * w, y * h * (e > 0.45 ? k : e > 0.3 ? 0.85 + k * 0.15 : 1.12), z * d]; }), ['#fff'], lv)); }), mat);
+// ورق الشجر: كورة متكتلة (سحابة ورق) متقسمة، 3 أشكال بتتكرر
+const ssCrown = (r, seed, mat, flat) => ssMesh(ssKeep('crown' + [r, seed % 3], lv => {
+  if (!lv) return new THREE.IcosahedronGeometry(r, 1);
+  const b = new THREE.IcosahedronGeometry(1, lv > 1 ? 2 : 1), p = b.attributes.position, id = new Map(), P = [], F = []; seed = seed % 3;
+  const h = i => { const v = Math.sin(i * 127.1 + seed * 311.7) * 43758.5453; return v - Math.floor(v); }, lobes = [];
+  for (let i = 0; i < 15; i++) { const y = 1 - (i + 0.5) / 15 * 1.75, a = i * 2.39996 + seed, q = Math.sqrt(Math.max(0, 1 - y * y)), R = 0.4 + h(i) * 0.14, D = 0.55 + h(i + 40) * 0.09; lobes.push([Math.cos(a) * q * D, y * D, Math.sin(a) * q * D, R]); }
+  const vtx = i => { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = [x, y, z].map(v => Math.round(v * 1e3)).join(); let o = id.get(k); if (o !== undefined) return o;
+    let t = 0.55; for (const [a, c, e, R] of lobes) { const B = x * a + y * c + z * e, D = B * B - (a * a + c * c + e * e) + R * R; if (D > 0) t = Math.max(t, B + Math.sqrt(D)); }
+    o = P.length / 3; id.set(k, o); P.push(x * t * r, y * t * r, z * t * r); return o; };
+  for (let i = 0; i < p.count; i += 3) F.push([vtx(i), vtx(i + 1), vtx(i + 2)]);
+  return ssPlain(ssGeo({ P, F, S: F.map(() => 0), C: new Map() }, ['#fff'], 1, 0.1));
+}), mat);
+// جذع: واسع من تحت وبيستدق
+const ssTrunk = (s, mat) => ssMesh(ssKeep('trunk' + s, lv => { if (!lv) return new THREE.CylinderGeometry(0.16 * s, 0.22 * s, 2.4 * s, 7); const g = ssGeo(ssTube([[-1.2, 0, 0.34, 0.34], [-1.05, 0, 0.24, 0.24], [-0.4, 0, 0.18, 0.18], [0.5, 0.03, 0.15, 0.15], [1.2, 0, 0.17, 0.17]], 7), ['#fff'], lv); g.rotateX(-Math.PI / 2); g.scale(s, s, s); return ssPlain(g); }), mat);
+// عربيات الشارع (وشها ناحية +x). part: body / head / tail (الكشافات خامة لوحدها بتنوّر بالليل) / all
+const TRAFFIC = { L: 4.2, W: 1.85, h0: 0.245, bh: 0.75, ch: 0.62, cl: 2.2, cz: 0.25, zc: 0, wr: 0.34, wz: [-1.35, 1.35] };
+function ssTraffic(color, part, lv) {
+  if (!lv) {
+    const b = [], h = [], t = [];
+    b.push(pB(4.2, 0.75, 1.85, 0, 0.62, 0, color), pB(2.2, 0.62, 1.7, -0.25, 1.3, 0, '#1e2a36'), pB(2.0, 0.08, 1.6, -0.25, 1.64, 0, color)); if (color === '#f4b81c') b.push(pB(0.6, 0.2, 0.3, -0.25, 1.78, 0, '#ffffff'));
+    for (const x of [1.35, -1.35]) for (const z of [0.85, -0.85]) b.push(pC(0.34, 0.24, x, 0.34, z, '#151515', 'z'));
+    for (const z of [0.62, -0.62]) { h.push(pB(0.06, 0.18, 0.36, 2.11, 0.7, z, '#ffffe0')); t.push(pB(0.06, 0.16, 0.36, -2.11, 0.7, z, '#a01010')); }
+    return partsGeo(part === 'body' ? b : part === 'head' ? h : part === 'tail' ? t : [...b, ...h, ...t]);
+  }
+  const { P, L } = ssBuild(lv, () => ssCarParts(TRAFFIC, color, lv, false));
+  if (color === '#f4b81c') P.push({ g: ssChamfer(0.62, 0.17, 0.24, 0.05).translate(0, 1.79, 0.3), c: '#ffffff' });
+  const g = partsGeo(part === 'body' ? P : part === 'head' ? L.head : part === 'tail' ? L.tail : [...P, ...L.head, ...L.tail]);
+  return g.rotateY(-Math.PI / 2);
+}
+const trafficGeo = (color, part) => ssKeep('car' + color + part, lv => ssTraffic(color, part, lv));
+// عربية النقل (التوريدات / عم حمدي / الصين)
+const truckGeo = (body, box, L = 7) => ssKeep('truck' + body + box, lv => ssBuild(lv, () => {
+  const P = [];
+  if (lv) P.push(...ssCab(2.3, 0.4, 1.85, 1.9, -2.55, body, lv, false)); else P.push(pB(2.3, 1.9, 1.9, 0, 1.3, -2.55, body), pB(2.0, 0.8, 0.05, 0, 1.65, -3.51, '#1e2a36'), pB(0.04, 0.7, 1.0, 1.16, 1.7, -2.7, '#1e2a36'), pB(0.04, 0.7, 1.0, -1.16, 1.7, -2.7, '#1e2a36'));
+  P.push(pB(2.4, 2.6, 5.0, 0, 1.75, 0.95, box), pB(2.2, 0.3, 7.0, 0, 0.55, 0, '#333333'), pB(2.2, 2.4, 0.04, 0, 1.75, 3.47, '#3a3020'));
+  for (const z of [-2.4, 1.9, 2.9]) for (const s of [-1, 1]) P.push(pC(0.45, 0.3, s * 1.05, 0.45, z, TIRE));
+  return partsGeo(P).rotateY(-Math.PI / 2);
+}));
+// ناس الصين: أطراف وجسم ملفوفين بدل المكعبات
+const CNP_ST = { leg: [[-0.85, 0.02, 0.06, 0.1], [-0.8, 0.03, 0.065, 0.12], [-0.72, 0.0, 0.052, 0.062], [-0.45, 0, 0.062, 0.07], [-0.2, 0, 0.08, 0.09], [0.01, 0, 0.08, 0.09]],
+  arm: [[-0.62, 0.015, 0.025, 0.035], [-0.55, 0.01, 0.042, 0.05], [-0.46, 0, 0.034, 0.04], [-0.25, 0, 0.044, 0.05], [-0.05, 0, 0.056, 0.062], [0.02, 0, 0.04, 0.05]],
+  body: [[-0.34, 0, 0.15, 0.11], [-0.26, 0, 0.168, 0.128], [-0.06, 0, 0.15, 0.108], [0.14, 0.005, 0.19, 0.125], [0.27, 0, 0.205, 0.11], [0.34, 0, 0.11, 0.075], [0.4, 0, 0.055, 0.055]] };
+const cnpGeo = k => ssKeep('cnp' + k, lv => { if (!lv) return CNP[k]; const g = ssGeo(ssTube(CNP_ST[k].map(([z, y, a, b]) => [z, -y, a, b]), 8), ['#fff'], 1); g.rotateX(-Math.PI / 2); return ssPlain(g); });
+// موتوسيكل عم صابر: الجسم كله رسمة واحدة
+const motoBodyGeo = ssKeep('moto', lv => ssBuild(lv, () => {
+  if (!lv) { const P = [pB(0.28, 0.3, 0.9, 0, 0.55, 0.05, '#333333'), pB(0.38, 0.24, 0.5, 0, 0.82, -0.18, '#1f5fa8'), pB(0.3, 0.1, 0.6, 0, 0.84, 0.32, '#1a1a1a'), pB(0.3, 0.06, 0.45, 0, 0.76, 0.72, '#1f5fa8'), pB(0.72, 0.04, 0.04, 0, 1.04, -0.5, '#b8b8b8')]; for (const x of [-0.34, 0.34]) P.push(pB(0.12, 0.06, 0.06, x, 1.04, -0.5, '#1a1a1a')); P.push(pC(0.05, 0.7, 0.2, 0.38, 0.4, '#b8b8b8', 'z', 8)); return partsGeo(P); }
+  const P = FLEET_SS.moto250('#1f5fa8').slice(0, -2); return partsGeo(P).scale(1.05, 0.95, 0.84);
+}));
+
 // ================= Instancing: الحاجات المتكررة بتترسم مرة واحدة =================
 // أي مجسمات ليها نفس الشكل وقريبة من بعض بتتجمع في InstancedMesh واحد (أمر رسم واحد للكارت بدل مئات):
 //  - نفس الشكل حتى لو المقاس مختلف (صناديق/أسطوانات/شجر بأحجام مختلفة)
@@ -13527,7 +13949,7 @@ function instGeo(g) {
   if (g.__ii !== undefined) return g.__ii;
   let info = null;
   const pos = g.attributes.position;
-  const ok = pos && pos.isBufferAttribute && pos.itemSize === 3 && pos.count > 0 && pos.count <= 8000
+  const ok = pos && pos.isBufferAttribute && pos.itemSize === 3 && pos.count > 0 && pos.count <= 12000
     && !Object.keys(g.morphAttributes).length && g.drawRange.start === 0 && g.drawRange.count === Infinity
     && Object.values(g.attributes).every(a => a.isBufferAttribute && !a.isInterleavedBufferAttribute && !a.isInstancedBufferAttribute);
   if (ok) {
