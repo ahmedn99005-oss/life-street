@@ -801,8 +801,9 @@ function pbAttr(geo, list) {
 // إزاز الشبابيك جوه رسمة الواجهة: بنعلّم عليه في الـalpha (الخامة مش شفافة فمش بيبان، بس الشيدر بيقراه)
 const pbWin = (g, x, y, w, h) => { const f = g.fillStyle, o = g.globalCompositeOperation; g.globalCompositeOperation = 'destination-out'; g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(x, y, w, h); g.globalCompositeOperation = o; g.fillStyle = f; };
 const pbrLv = () => { const v = +settings.pbr; return v === 0 || v === 1 || v === 2 ? v : 1; };
-const pbrKey = () => pbrLv() + (settings.clearcoat !== false ? 'c' : '');
-const PBR = { lv: null, key: '', U: null, in: 0, t: 0 };
+const pbrKey = () => pbrLv() + (settings.clearcoat !== false ? 'c' : '') + (pbrLv() && rtLv() && rtSupported() ? 'r' + rtLv() : '');
+const pbrSet = () => { PBR.lv = pbrLv(); PBR.key = pbrKey(); PBR.cc = PBR.key.includes('c'); PBR.rt = PBR.key.includes('r') ? rtLv() : 0; };
+const PBR = { lv: null, key: '', cc: false, rt: 0, U: null, in: 0, t: 0 };
 // ملمس بيتكرر: R تجزيع خشب · G حبيبات · B بقع لمعة
 function pbTexture() {
   const N = 256, c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d'), im = g.createImageData(N, N), D = im.data;
@@ -821,12 +822,12 @@ function pbTexture() {
 function pbrInit() {
   if (PBR.U) return;
   const C = () => ({ value: new THREE.Color() });
-  PBR.U = { pbTop: C(), pbHor: C(), pbGnd: C(), pbLamp: C(), pbW: { value: new THREE.Vector4(0, 3.2, 0, 1) }, pbNight: { value: 0 }, pbTex: { value: pbTexture() } };
-  PBR.lv = pbrLv(); PBR.key = pbrKey();
+  PBR.U = { pbTop: C(), pbHor: C(), pbGnd: C(), pbLamp: C(), pbW: { value: new THREE.Vector4(0, 3.2, 0, 1) }, pbNight: { value: 0 }, pbCam: { value: new THREE.Vector3() }, pbTex: { value: pbTexture() } };
+  RT.U = PBR.U; rtInit(PBR.U); pbrSet();
   const P = THREE.Material.prototype, copy = P.copy;
   P.copy = function (s) { copy.call(this, s); if (s.pbr) this.pbr = s.pbr; return this; };
   P.onBeforeCompile = function (sh) { pbrCompile(this, sh); };
-  P.customProgramCacheKey = function () { return this.onBeforeCompile.toString() + (this.isMeshLambertMaterial ? PBR.key : ''); };
+  P.customProgramCacheKey = function () { return this.onBeforeCompile.toString() + (this.isMeshLambertMaterial ? PBR.lv + (PBR.cc ? 'c' : '') + (PBR.rt && rtWant(this) ? 'r' + PBR.rt : '') : ''); };
 }
 const pbDef = m => m.pbr || (m.transparent ? (m.map ? PBC.img : PBC.glass) : m.map ? PBC.img : m.color ? pbOf('#' + m.color.getHexString()) : PBC.plastic);
 const _pbVS0 = `
@@ -858,6 +859,7 @@ varying vec4 vPb;
 varying vec3 vPbO;
 #endif
 uniform float pbNight;
+uniform vec3 pbCam;   // cameraPosition مابيتبعتش لخامات Lambert
 vec3 pbLin( vec3 c ) { return c * ( c * 0.93 + 0.07 ); }
 float pbH( float n ) { return fract( sin( n * 12.9898 ) * 43758.5453 ); }
 // اللي الخامة بتشوفه في الاتجاه ده: سما وأفق وعمارات ورصيف، أو أوضة بلمبات سقف
@@ -894,7 +896,7 @@ const _pbFS1 = `
 #ifdef DOUBLE_SIDED
 		if ( ! gl_FrontFacing ) N = - N;
 #endif
-		vec3 nW = ( vec4( N, 0.0 ) * viewMatrix ).xyz, wp = cameraPosition - ( vec4( vPbV, 0.0 ) * viewMatrix ).xyz, an = abs( nW );
+		vec3 nW = ( vec4( N, 0.0 ) * viewMatrix ).xyz, wp = pbCam - ( vec4( vPbV, 0.0 ) * viewMatrix ).xyz, an = abs( nW );
 		vec4 tx = texture2D( pbTex, ( an.y > max( an.x, an.z ) ? wp.xz : an.x > an.z ? wp.yz : wp.yx ) * 0.7 );
 		float md = 1.0, hh = 0.0;
 		if ( dt > 1.0 ) { md += ( tx.r - 0.5 ) * ( dt - 1.0 ); rg += ( 0.5 - tx.r ) * 0.12; hh = tx.r * 0.0003; }
@@ -926,7 +928,7 @@ const _pbFS1 = `
 			N = Nb;
 		}
 #endif
-		rg = clamp( rg, 0.05, 1.0 ); alb *= md;
+		rg = clamp( rg, 0.05, 1.0 ); alb *= md;` + '\n#include <rt_trace>\n' + `
 		outgoingLight *= md * ( 1.0 - mt );
 		if ( rg < PBR_CUT ) {
 			float NV = abs( dot( N, V ) ) + 1e-4;
@@ -934,13 +936,24 @@ const _pbFS1 = `
 			vec4 r = rg * vec4( - 1.0, - 0.0275, - 0.572, 0.022 ) + vec4( 1.0, 0.0425, 1.04, - 0.04 );
 			vec2 AB = vec2( - 1.04, 1.04 ) * ( min( r.x * r.x, exp2( - 9.28 * NV ) ) * r.x + r.y ) + r.zw;
 			vec3 Rw = ( vec4( reflect( - V, N ), 0.0 ) * viewMatrix ).xyz;
-			vec3 sp = pbEnv( Rw, rg, wp ) * ( f0 * AB.x + AB.y ) * mix( 0.6, 1.0, pbSh ) * mix( 1.0, smoothstep( PBR_CUT, 0.4, rg ), 1.0 - mt );
+			vec3 ev = pbEnv( Rw, rg, wp );
+#ifdef PBR_RT
+#ifdef PBR_CC
+			if ( cc == 0.0 )
+#endif
+			ev = mix( ev, rh.rgb, rh.a );
+#endif
+			vec3 sp = ev * ( f0 * AB.x + AB.y ) * mix( 0.6, 1.0, pbSh ) * mix( 1.0, smoothstep( PBR_CUT, 0.4, rg ), 1.0 - mt );
 			vec3 L = directionalLights[ 0 ].direction, H = normalize( L + V );
 			float NL = clamp( dot( N, L ), 0.0, 1.0 ), NH = clamp( dot( N, H ), 0.0, 1.0 ), LH = clamp( dot( L, H ), 0.0, 1.0 ), al = max( rg * rg, 0.012 ), a2 = al * al, d = NH * NH * ( a2 - 1.0 ) + 1.00001;
 			vec3 su = directionalLights[ 0 ].color * NL * pbSh * f0 * min( a2 / ( d * d * max( 0.1, LH * LH ) * ( al * 4.0 + 2.0 ) ), 60.0 );
 			sp += su * smoothstep( PBR_CUT, PBR_CUT - 0.12, rg );
 #ifdef PBR_CC
-			if ( kd == 3.0 && pbNight > 0.0 && pbW.x < 1.0 ) sp += pbStreet( Rw, wp ) * pbNight * 0.8;
+			if ( kd == 3.0 && pbNight > 0.0 && pbW.x < 1.0 ) sp += pbStreet( Rw, wp ) * pbNight * 0.8
+#ifdef PBR_RT
+				* ( 1.0 - rh.a )
+#endif
+				;
 #endif
 			if ( kd == 2.0 ) {
 				float a = clamp( diffuseColor.a + max( sp.r, max( sp.g, sp.b ) ) * 0.8, 0.0, 1.0 );
@@ -951,6 +964,10 @@ const _pbFS1 = `
 		if ( cc > 0.0 ) {
 			vec3 L = directionalLights[ 0 ].direction, H = normalize( L + V ), Rc = ( vec4( reflect( - V, Nc ), 0.0 ) * viewMatrix ).xyz;
 			float nv = 1.0 - abs( dot( Nc, V ) ), n2 = nv * nv, F = ( kd == 6.0 ? 0.05 + 0.95 * n2 * n2 * nv : 0.07 + 0.93 * n2 * n2 * nv ) * cc;
+#ifdef PBR_RT
+			F = mix( F, max( F, 0.09 ), rh.a );
+#endif
+
 #ifdef PBR_FLAKE
 			outgoingLight += alb * directionalLights[ 0 ].color * pbSh * fk * pow( max( dot( Nc, H ), 0.0 ), 8.0 ) * 0.9;
 #endif
@@ -962,6 +979,9 @@ const _pbFS1 = `
 				co += pbHor * 0.9 * ( 1.0 - pbW.x ) * smoothstep( 0.14, 0.0, abs( Rc.y - 0.3 ) );
 				if ( pbNight > 0.0 ) co += pbStreet( Rc, wp ) * pbNight * 6.0;
 			}
+#ifdef PBR_RT
+			co = mix( co, rh.rgb, rh.a );
+#endif
 			outgoingLight = outgoingLight * ( 1.0 - F ) + co * F * 1.15 * mix( 0.75, 1.0, pbSh ) + directionalLights[ 0 ].color * clamp( dot( Nc, L ) * 4.0, 0.0, 1.0 ) * pbSh * cc * 0.05 * min( a2 / ( d * d * max( 0.1, LH * LH ) * ( al * 4.0 + 2.0 ) ), 160.0 );
 		}
 #endif
@@ -970,19 +990,20 @@ const _pbFS1 = `
 function pbrCompile(m, sh) {
   if (!m.isMeshLambertMaterial || !PBR.U || !PBR.lv) return;
   Object.assign(sh.uniforms, PBR.U); sh.uniforms.pbrM = { value: pbDef(m) };
-  const cc = PBR.key.length > 1, fl = cc && PBR.lv > 1 ? '\n#define PBR_FLAKE' : '';
+  const cc = PBR.cc, fl = cc && PBR.lv > 1 ? '\n#define PBR_FLAKE' : '', rt = PBR.rt && rtWant(m) ? RT_LV[PBR.rt] : null;
   sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>' + fl + _pbVS0).replace('#include <lights_lambert_vertex>', '#include <lights_lambert_vertex>' + _pbVS1);
-  sh.fragmentShader = sh.fragmentShader.replace('#include <shadowmask_pars_fragment>', '#include <shadowmask_pars_fragment>\n#define PBR_LV ' + PBR.lv + '\n#define PBR_CUT ' + (PBR.lv > 1 ? '0.93' : '0.64') + (cc ? '\n#define PBR_CC' : '') + fl + _pbFS0)
+  sh.fragmentShader = sh.fragmentShader.replace('#include <shadowmask_pars_fragment>', '#include <shadowmask_pars_fragment>\n#define PBR_LV ' + PBR.lv + '\n#define PBR_CUT ' + (PBR.lv > 1 ? '0.93' : '0.64') + (cc ? '\n#define PBR_CC' : '') + fl + _pbFS0 + (rt ? `\n#define PBR_RT ${PBR.rt}\n#define RT_STEPS ${rt.steps}\n#define RT_FAR ${rt.far}.0\n#define RT_PX ${rt.px}.0\n#define RT_TS ${rt.ts}.0\n#define RT_P ${RT.P}\n#define RT_NN ${RT.NN}` + _rtFS0 : ''))
     .replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'vec4 diffuseColor = vec4( pbLin( diffuse ), opacity );\n\tfloat pbSh = getShadowMask();')
     .replace('#include <color_fragment>', '#ifdef USE_COLOR\n\tdiffuseColor.rgb *= pbLin( vColor );\n#endif')
     .replace('* getShadowMask()', '* pbSh')
-    .replace('vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;', _pbFS1);
+    .replace('vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;', _pbFS1.replace('#include <rt_trace>', rt ? _rtFS1 : ''));
 }
 // كل فريم: ألوان السما/الأوضة اللي الخامات بتعكسها
 function pbrTick() {
   const U = PBR.U; if (!U || !PBR.lv) return;
   const room = state.inside || inMall() || inBigShop() || inWarehouse() || inMarket() || inConMall(), now = performance.now(), k = Math.min(1, (now - PBR.t) / 350); PBR.t = now;
   PBR.in += ((room ? 1 : 0) - PBR.in) * k; if (Math.abs(PBR.in - (room ? 1 : 0)) < 0.01) PBR.in = room ? 1 : 0;
+  U.pbCam.value.copy(camera.position);
   const day = Math.max(0, Math.min(1, (hemi.intensity - 0.2) / 0.58));
   if (skyTmp) { U.pbHor.value.copy(skyTmp).convertSRGBToLinear().multiplyScalar(0.62); U.pbTop.value.copy(skyTop).convertSRGBToLinear().multiplyScalar(0.62); }
   const nt = room ? 0 : 1 - day;   // بالليل: نور العواميد الدافي هو اللي بينعكس
@@ -991,12 +1012,302 @@ function pbrTick() {
   U.pbW.value.set(PBR.in, camera.position.y + 1.5, now * 0.0016 % 6283.18, 1.12 + 0.45 * nt);
 }
 function pbrRefresh() {
-  const l = pbrLv(), key = pbrKey(); if (!PBR.U || key === PBR.key) return; PBR.lv = l; PBR.key = key;
+  const l = pbrLv(), key = pbrKey(); if (!PBR.U || key === PBR.key) return; pbrSet();
   const t = PBR.U.pbTex.value; t.anisotropy = l > 1 ? 4 : 1; t.needsUpdate = true;
   const seen = new Set(), up = m => { if (m && m.isMeshLambertMaterial && !seen.has(m)) { seen.add(m); m.needsUpdate = true; } };
   const roots = [scene]; if (typeof cnVis !== 'undefined' && cnVis.group && !cnVis.group.parent) roots.push(cnVis.group);
   for (const r of roots) r.traverse(o => { if (o.material) [].concat(o.material).forEach(up); });
   Object.values(matCache).forEach(up); Object.values(matCache2).forEach(up);
+}
+// ================= Ray Tracing: انعكاسات بأشعة حقيقية =================
+// كل نقطة بتلمع (دهان، إزاز، بلاط، مية) بتطلّع شعاع، والشعاع بيدوّر على أول حاجة يخبط فيها من نسخة مبسّطة للمشهد:
+// كل مجسم قريب بيتحوّل لصناديق وكور صغيرة بلونه وصورته، ومترتبين في شجرة (BVH) جوه صورة أرقام الشيدر بيمشي فيها.
+// الثابت بيتبني كل شوية، واللي بيتحرك (عربيات، ناس، وانت) بيتبني كل فريم. المستوى 0 = من غير أشعة خالص (شكل النسخة 91).
+const RT = { W: 256, H: 64, NN: 1536, P: 12288, U: null, D: null, tex: null, job: null, nextT: 0, stat: [], dyn: [], nS: 0, meshes: [], ready: false, off: false, me: null, t: 0, tiles: null, info: {} };
+const RT_LV = { 1: { sn: 400, dn: 90, steps: 72, far: 60, near: 70, ts: 64, tn: 96, px: 45 }, 2: { sn: 640, dn: 128, steps: 120, far: 120, near: 130, ts: 128, tn: 112, px: 110 } };
+const rtLv = () => { const v = +settings.rt; return v === 0 || v === 1 || v === 2 ? v : 1; };
+const rtSupported = () => !!(typeof renderer !== 'undefined' && renderer && renderer.capabilities.isWebGL2 && THREE.DataTexture2DArray);
+// الخامات اللي ممكن تلمع بس هي اللي بيتحط فيها كود الأشعة
+const rtWant = m => { const d = pbDef(m); return !!m.vertexColors || d.x < 0.3 || (d.z > 0 && d.z < 9); };
+function rtInit(U) {
+  RT.D = new Float32Array(RT.W * RT.H * 4);
+  RT.tex = new THREE.DataTexture(RT.D, RT.W, RT.H, THREE.RGBAFormat, THREE.FloatType); RT.tex.minFilter = RT.tex.magFilter = THREE.NearestFilter; RT.tex.generateMipmaps = false;
+  Object.assign(U, { rtTex: { value: RT.tex }, rtTile: { value: null }, rtN: { value: 0 } });
+}
+const _rtFS0 = `
+uniform highp sampler2D rtTex;
+uniform mediump sampler2DArray rtTile;
+uniform int rtN;
+vec4 rtT( int i ) { return texelFetch( rtTex, ivec2( i & 255, i >> 8 ), 0 ); }
+vec3 rtR( vec3 v, float s, float c ) { return vec3( v.x * c - v.z * s, v.y, v.x * s + v.z * c ); }
+// الشعاع بيمشي في الشجرة: يرجّع المسافة ورقم أول حاجة خبط فيها
+float rtHit( vec3 o, vec3 d, float tb, bool any, out int best ) {
+	vec3 iv = 1.0 / ( d + vec3( lessThan( abs( d ), vec3( 1e-5 ) ) ) * 2e-5 );
+	best = - 1; int i = 0, oc = ( d.x < 0.0 ? 1 : 0 ) + ( d.y < 0.0 ? 2 : 0 ) + ( d.z < 0.0 ? 4 : 0 ), of = ( oc >> 1 ) * RT_NN; bool od = ( oc & 1 ) == 1;
+	for ( int k = 0; k < RT_STEPS; k ++ ) {
+		if ( i >= rtN ) break;
+		vec4 a = rtT( ( i + of ) * 2 ), b = rtT( ( i + of ) * 2 + 1 ); int nx = int( od ? b.w : a.w ), lf = - 1; if ( nx < 0 ) { nx = - nx - 1; lf = nx >> 11; }
+		vec3 p = ( a.xyz - o ) * iv, q = ( b.xyz - o ) * iv, lo = min( p, q ), hi = max( p, q );
+		float n = max( lo.x, max( lo.y, lo.z ) ), f = min( hi.x, min( hi.y, hi.z ) );
+		if ( f < max( n, 0.0 ) || n > tb ) { i = nx & 2047; continue; }
+		if ( lf >= 0 ) {
+			int pi = lf & 1023;
+			if ( lf >= 1024 ) {
+				vec4 A = rtT( RT_P + pi * 5 ), B = rtT( RT_P + pi * 5 + 1 );
+				vec3 lp = rtR( o - A.xyz, A.w, B.w ) / B.xyz, ld = rtR( d, A.w, B.w ) / B.xyz;
+				if ( lf >= 2048 ) { float aa = dot( ld, ld ), bb = dot( lp, ld ), h = bb * bb - aa * ( dot( lp, lp ) - 1.0 ); n = h > 0.0 ? ( - bb - sqrt( h ) ) / aa : - 1.0; }
+				else { vec3 il = 1.0 / ( ld + vec3( lessThan( abs( ld ), vec3( 1e-5 ) ) ) * 2e-5 ), u = ( - 1.0 - lp ) * il, v = ( 1.0 - lp ) * il, l2 = min( u, v ), h2 = max( u, v ); n = max( l2.x, max( l2.y, l2.z ) ); if ( min( h2.x, min( h2.y, h2.z ) ) < n ) n = - 1.0; }
+			}
+			if ( n > 0.0 && n < tb ) { tb = n; best = pi; if ( any ) break; }
+		}
+		i = lf >= 0 ? nx & 2047 : nx >> 11;
+	}
+	return tb;
+}
+vec3 rtPic( float ly, vec2 uv, float lod ) { vec4 t = textureLod( rtTile, vec3( uv, ly ), lod ); return t.rgb * t.rgb; }
+// لون اللي الشعاع خبط فيه، منوّر بالشمس والسما
+vec4 rtShade( vec3 o, vec3 d, float rg, float pd ) {
+	int id; float t = rtHit( o, d, RT_FAR, false, id );
+	if ( id < 0 ) return vec4( 0.0 );
+	id = RT_P + id * 5;
+	vec4 A = rtT( id ), B = rtT( id + 1 ), C = rtT( id + 2 ), D = rtT( id + 3 ), E = rtT( id + 4 );
+	vec3 h = o + d * t, l = rtR( h - A.xyz, A.w, B.w ) / B.xyz, an = abs( l ), n; vec2 uv; float w;
+	if ( E.x > 1.5 ) { n = normalize( l / B.xyz ); uv = vec2( 0.5 ); w = 1.0; }
+	else if ( an.x > an.y && an.x > an.z ) { n = vec3( sign( l.x ), 0.0, 0.0 ); uv = vec2( - l.z * n.x, l.y ); w = min( B.z, B.y ); }
+	else if ( an.z > an.y ) { n = vec3( 0.0, 0.0, sign( l.z ) ); uv = vec2( l.x * n.z, l.y ); w = min( B.x, B.y ); }
+	else { n = vec3( 0.0, sign( l.y ), 0.0 ); uv = vec2( l.x, - l.z ); w = min( B.x, B.z ); }
+	vec3 nw = rtR( n, - A.w, B.w ), al = C.rgb, em = D.rgb;
+	if ( C.w >= 0.0 || D.w >= 0.0 ) {
+		float lod = E.y > 0.0 ? log2( max( 1.0, ( ( pd + t ) * 0.0025 + t * rg * 0.5 ) * RT_TS * E.y / w ) ) : 7.0;
+		uv = ( uv * 0.5 + 0.5 ) * max( E.yz, 0.01 );
+		if ( C.w >= 0.0 ) al *= rtPic( C.w, uv, lod );
+		if ( D.w >= 0.0 ) em *= rtPic( D.w, uv, lod );
+	}
+	vec3 sd = ( vec4( directionalLights[ 0 ].direction, 0.0 ) * viewMatrix ).xyz;
+	float nl = max( dot( nw, sd ), 0.0 ), sh = 1.0 - pbW.x;
+#if PBR_RT > 1
+	if ( nl > 0.0 && pbW.x < 1.0 ) { int q; rtHit( h + nw * 0.04, sd, 60.0, true, q ); if ( q >= 0 ) sh = 0.0; }
+#endif
+	vec3 c = al * ( mix( hemisphereLights[ 0 ].groundColor, hemisphereLights[ 0 ].skyColor, nw.y * 0.5 + 0.5 ) + directionalLights[ 0 ].color * nl * sh ) + em;
+	if ( nw.y > 0.7 ) c *= mix( 0.3, 1.0, smoothstep( 0.0, 2.2, t ) );   // الأرض اللي لازقة في الحاجة ضلمة
+	c = mix( c, pbHor, smoothstep( 40.0, 130.0, t + pd ) * ( 1.0 - pbW.x ) );
+	float bl = t * rg * 0.55;
+	return vec4( c, smoothstep( RT_FAR, RT_FAR * 0.75, t ) / ( 1.0 + bl * bl ) );
+}`;
+// بعد ما الخامة عرفت خشونتها واتجاهها: شعاع واحد من الطبقة اللي بتلمع (الورنيش لو موجود)
+const _rtFS1 = `
+#ifdef PBR_RT
+		vec4 rh = vec4( 0.0 );
+		if ( rtN > 0 ) {
+			vec3 rN = N; float rr = rg, rf = fd, pd = length( vPbV );
+#ifdef PBR_CC
+			if ( cc > 0.0 ) { rN = Nc; rr = cr; }
+#endif
+			if ( rr < 0.3 && pd < RT_PX ) {
+				float nv = 1.0 - abs( dot( rN, V ) ), n2 = nv * nv, rw = smoothstep( 0.041, 0.056, rf + 0.96 * n2 * n2 * nv + mt ) * smoothstep( RT_PX, RT_PX * 0.7, pd );
+#ifdef PBR_CC
+				if ( cc > 0.0 ) rw = max( rw, smoothstep( RT_PX, RT_PX * 0.7, pd ) );
+#endif
+				if ( rw > 0.0 ) { rh = rtShade( wp + nW * 0.03, ( vec4( reflect( - V, rN ), 0.0 ) * viewMatrix ).xyz, rr, pd ); rh.a *= rw; }
+			}
+			// السطح اللامع بياخد من الانعكاس الحقيقي أكتر، وبيقل لونه هو بنفس القدر
+			if ( rh.a > 0.0 ) {
+				fd = mix( fd, kd == 5.0 ? 0.36 : kd == 4.0 ? 0.12 : kd == 2.0 || kd == 3.0 ? 0.2 : max( fd, 0.16 ), rh.a );
+#ifdef PBR_CC
+				if ( cc > 0.0 ) rh.rgb *= 0.8; else
+#endif
+				outgoingLight *= 1.0 - fd * rh.a;
+			}
+		}
+#endif`;
+// ---------- المشهد المبسّط ----------
+const rtBoxT = { BoxGeometry: 1, PlaneGeometry: 1, CylinderGeometry: 1, ConeGeometry: 1, TorusGeometry: 1, CircleGeometry: 1 }, rtBallT = { SphereGeometry: 1, IcosahedronGeometry: 1, LatheGeometry: 1 };
+// شكل → صناديق/كور (مرة واحدة لكل شكل): المثلثات القريبة من بعض بتبقى صندوق واحد بمتوسط لونها، والحيطة الكبيرة صندوق لوحدها
+function rtGeo(g) {
+  if (g.__rt) return g.__rt;
+  const mk = (a, b, c, t, pic) => ({ c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], h: [(b[0] - a[0]) / 2, (b[1] - a[1]) / 2, (b[2] - a[2]) / 2], col: c, t, pic });
+  if (g.__bev) { const s = g.__bev, a = [s.w / 2, s.h / 2, s.d / 2]; return (g.__rt = [mk(a.map(v => -v), a, null, 0, true)]); }
+  const P = g.attributes.position; if (!P || !P.count) return (g.__rt = []);
+  if (!g.boundingBox) g.computeBoundingBox(); const bb = g.boundingBox, lo = bb.min.toArray(), hi = bb.max.toArray(), md = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+  const C = g.attributes.color && g.attributes.color.itemSize === 3 ? g.attributes.color.array : null;
+  if (rtBoxT[g.type] || rtBallT[g.type] || md < 0.12) return (g.__rt = [mk(lo, hi, null, rtBallT[g.type] ? 2 : 0, g.type === 'BoxGeometry' || g.type === 'PlaneGeometry')]);
+  const p = P.array, I = g.index ? g.index.array : null, n = I ? I.length : P.count, cell = Math.max(0.45, Math.min(1.1, md / 4)), small = md < 0.95, M = new Map(); let ax = 0, area = 0;
+  for (let i = 0; i + 2 < n; i += 3) {
+    const a = I ? I[i] : i, b = I ? I[i + 1] : i + 1, c = I ? I[i + 2] : i + 2;
+    const x0 = p[a * 3], y0 = p[a * 3 + 1], z0 = p[a * 3 + 2], x1 = p[b * 3], y1 = p[b * 3 + 1], z1 = p[b * 3 + 2], x2 = p[c * 3], y2 = p[c * 3 + 1], z2 = p[c * 3 + 2];
+    const nx = (y1 - y0) * (z2 - z0) - (z1 - z0) * (y2 - y0), ny = (z1 - z0) * (x2 - x0) - (x1 - x0) * (z2 - z0), nz = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0), s = Math.sqrt(nx * nx + ny * ny + nz * nz) / 2; if (s < 1e-9) continue;
+    area += s; if (Math.max(Math.abs(nx), Math.abs(ny), Math.abs(nz)) > 1.96 * s) ax += s;
+    const ax0 = Math.min(x0, x1, x2), ay0 = Math.min(y0, y1, y2), az0 = Math.min(z0, z1, z2), ax1 = Math.max(x0, x1, x2), ay1 = Math.max(y0, y1, y2), az1 = Math.max(z0, z1, z2);
+    let r = 1, gg = 1, bl = 1; if (C) { r = C[a * 3]; gg = C[a * 3 + 1]; bl = C[a * 3 + 2]; }
+    let k;
+    if (small) k = C ? (r * 7 | 0) * 64 + (gg * 7 | 0) * 8 + (bl * 7 | 0) : 0;
+    else if (Math.hypot(ax1 - ax0, ay1 - ay0, az1 - az0) > cell * 1.6) k = 'b' + [ax0 - lo[0], ay0 - lo[1], az0 - lo[2], ax1 - lo[0], ay1 - lo[1], az1 - lo[2]].map(v => Math.round(v * 8)).join();
+    else k = Math.floor(((x0 + x1 + x2) / 3 - lo[0]) / cell) + 1024 * Math.floor(((y0 + y1 + y2) / 3 - lo[1]) / cell) + 1048576 * Math.floor(((z0 + z1 + z2) / 3 - lo[2]) / cell);
+    let q = M.get(k); if (!q) M.set(k, q = { a: [ax0, ay0, az0], b: [ax1, ay1, az1], s: 0, c: [0, 0, 0] });
+    else { if (ax0 < q.a[0]) q.a[0] = ax0; if (ay0 < q.a[1]) q.a[1] = ay0; if (az0 < q.a[2]) q.a[2] = az0; if (ax1 > q.b[0]) q.b[0] = ax1; if (ay1 > q.b[1]) q.b[1] = ay1; if (az1 > q.b[2]) q.b[2] = az1; }
+    q.s += s; q.c[0] += r * s; q.c[1] += gg * s; q.c[2] += bl * s;
+  }
+  let L = [...M.values()]; if (small) { L.sort((a, b) => b.s - a.s); L = L.filter((q, i) => i < 3 && q.s > area * 0.08); }
+  const ball = small && ax < area * 0.55 ? 2 : 0;
+  return (g.__rt = L.map(q => mk(q.a, q.b, C ? q.c.map(v => v / q.s) : null, ball, false)));
+}
+// صور الخامات (واجهات، يافطات، منتجات) متصغّرة في رصّة صور واحدة
+const rtImgId = new WeakMap(); let rtImgN = 0, rtCv = null;
+function rtTile(tx) {
+  const T = RT.tiles, im = tx && tx.image; if (!T || !im || !im.width) return -1;
+  let id = rtImgId.get(im); if (!id) rtImgId.set(im, id = ++rtImgN);
+  const k = id + ':' + tx.version; let e = T.map.get(k);
+  if (!e) { let ly = T.free.pop(); if (ly === undefined) { let old = null; for (const q of T.map.values()) if (q.use < RT.pass - 1 && (!old || q.use < old.use)) old = q; if (!old) return -1; ly = old.ly; T.map.delete(old.k); } T.map.set(k, e = { k, ly, im, ok: false, use: 0 }); T.q.push(e); }
+  e.use = RT.pass; return e.ok ? e.ly : -1;
+}
+function rtTilesMake(o) {
+  if (RT.tiles) RT.tiles.tex.dispose();
+  const t = new THREE.DataTexture2DArray(new Uint8Array(o.ts * o.ts * 4 * o.tn), o.ts, o.ts, o.tn); t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true;
+  RT.tiles = { tex: t, s: o.ts, map: new Map(), q: [], avg: [], free: Array.from({ length: o.tn }, (_, i) => o.tn - 1 - i), dirty: false }; RT.U.rtTile.value = t; rtCv = null;
+}
+function rtTilesWork(until) {
+  const T = RT.tiles, s = T.s; if (!rtCv) { rtCv = document.createElement('canvas'); rtCv.width = rtCv.height = s; rtCv = rtCv.getContext('2d', { willReadFrequently: true }); rtCv.imageSmoothingQuality = 'high'; }
+  while (T.q.length && performance.now() < until) {
+    const e = T.q.shift(); if (T.map.get(e.k) !== e) continue;
+    try { rtCv.clearRect(0, 0, s, s); rtCv.drawImage(e.im, 0, 0, s, s); const d = rtCv.getImageData(0, 0, s, s).data, out = T.tex.image.data, o = e.ly * s * s * 4; for (let y = 0; y < s; y++) out.set(d.subarray((s - 1 - y) * s * 4, (s - y) * s * 4), o + y * s * 4); const v = [0, 0, 0]; let c = 0; for (let i = 0; i < d.length; i += 52, c++) for (let j = 0; j < 3; j++) v[j] += (d[i + j] / 255) ** 2; e.avg = v.map(q => q / c); e.ok = T.dirty = true; T.avg[e.ly] = e.avg; } catch (err) { e.im = null; }
+  }
+  if (T.dirty && !T.q.length) { T.dirty = false; T.tex.needsUpdate = true; RT.at = null; }
+}
+const rtLin = v => v * (v * 0.93 + 0.07);
+// خامة → لون + صورة + نور ذاتي
+function rtMat(m, col) {
+  const vc = m.vertexColors && col ? col : [1, 1, 1], c = m.color || { r: 1, g: 1, b: 1 }, o = { al: [0, 0, 0], ta: -1, em: [0, 0, 0], te: -1, r: null };
+  if (m.isMeshBasicMaterial) { const k = m.map ? 1 : 2.4; o.em = [c.r * vc[0] * k, c.g * vc[1] * k, c.b * vc[2] * k]; if (m.map) { o.te = rtTile(m.map); if (o.te < 0) o.em = o.em.map(v => v * 0.4); o.r = m.map.repeat; } return o; }
+  o.al = [rtLin(c.r) * rtLin(vc[0]), rtLin(c.g) * rtLin(vc[1]), rtLin(c.b) * rtLin(vc[2])];
+  if (m.map) { o.ta = rtTile(m.map); if (o.ta < 0) o.al = o.al.map(v => v * 0.4); o.r = m.map.repeat; }
+  if (m.emissive && m.emissiveIntensity > 0) { const k = m.emissiveIntensity, e = m.emissive; if (e.r + e.g + e.b > 0) { o.em = [e.r * k, e.g * k, e.b * k]; if (m.emissiveMap) { o.te = rtTile(m.emissiveMap); if (o.te < 0) o.em = [0, 0, 0]; o.r = o.r || m.emissiveMap.repeat; } } }
+  return o;
+}
+// مكان الحتة دلوقتي في الدنيا
+function rtPlace(q) {
+  const e = q.m.matrixWorld.elements, c = q.l.c, h = q.l.h;
+  q.x = e[0] * c[0] + e[4] * c[1] + e[8] * c[2] + e[12]; q.y = e[1] * c[0] + e[5] * c[1] + e[9] * c[2] + e[13]; q.z = e[2] * c[0] + e[6] * c[1] + e[10] * c[2] + e[14];
+  const sx = Math.hypot(e[0], e[1], e[2]), sy = Math.hypot(e[4], e[5], e[6]), sz = Math.hypot(e[8], e[9], e[10]);
+  const ex = Math.abs(e[0]) * h[0] + Math.abs(e[4]) * h[1] + Math.abs(e[8]) * h[2], ey = Math.abs(e[1]) * h[0] + Math.abs(e[5]) * h[1] + Math.abs(e[9]) * h[2], ez = Math.abs(e[2]) * h[0] + Math.abs(e[6]) * h[1] + Math.abs(e[10]) * h[2];
+  q.yaw = Math.abs(e[4]) + Math.abs(e[6]) < 0.02 * sy && e[5] > 0;
+  if (q.yaw) { q.s = -e[2] / sx; q.k = e[0] / sx; q.hx = h[0] * sx; q.hy = h[1] * sy; q.hz = h[2] * sz; } else { q.s = 0; q.k = 1; q.hx = ex; q.hy = ey; q.hz = ez; }
+  q.hx = Math.max(q.hx, 0.006); q.hy = Math.max(q.hy, 0.006); q.hz = Math.max(q.hz, 0.006);
+  q.ex = Math.max(ex, 0.006); q.ey = Math.max(ey, 0.006); q.ez = Math.max(ez, 0.006);
+  q.code = q.l.t === 2 ? 2048 : q.yaw && Math.abs(q.s) > 0.004 && Math.abs(q.k) > 0.004 ? 1024 : 0;
+}
+function rtPut(q, i, D) {
+  const o = (RT.P + i * 5) * 4, a = q.a; D[o] = q.x; D[o + 1] = q.y; D[o + 2] = q.z; D[o + 3] = q.s; D[o + 4] = q.hx; D[o + 5] = q.hy; D[o + 6] = q.hz; D[o + 7] = q.k;
+  D[o + 8] = a.al[0]; D[o + 9] = a.al[1]; D[o + 10] = a.al[2]; D[o + 11] = a.ta; D[o + 12] = a.em[0]; D[o + 13] = a.em[1]; D[o + 14] = a.em[2]; D[o + 15] = a.te;
+  D[o + 16] = q.l.t; D[o + 17] = q.l.pic && q.yaw ? (a.r ? a.r.x : 1) : 0; D[o + 18] = a.r ? a.r.y : 1; D[o + 19] = 0;
+}
+// شجرة الصناديق: كل فرع بيتقسم مكان ما البحث يبقى أرخص
+function* rtTreeG(L, node0, prim0, D) {
+  const  A = L.map((q, i) => i), kid = [], leaf = []; let n = node0; if (!L.length) return n;
+  L.forEach((q, i) => rtPut(q, prim0 + i, D)); yield;
+  const BN = RT.BN || 8, cnt = new Int32Array(BN), bx = new Float64Array(BN * 6);
+  const st = [[0, L.length, -1, 0]]; let work = 0;
+  while (st.length) {
+    const [lo, hi, par, side] = st.pop(), me = n++; if (par >= 0) kid[par][side] = me; if ((work += hi - lo) > 700) { work = 0; yield; }
+    const o = me * 8; let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9, cx0 = 1e9, cy0 = 1e9, cz0 = 1e9, cx1 = -1e9, cy1 = -1e9, cz1 = -1e9;
+    for (let i = lo; i < hi; i++) { const q = L[A[i]]; x0 = Math.min(x0, q.x - q.ex); y0 = Math.min(y0, q.y - q.ey); z0 = Math.min(z0, q.z - q.ez); x1 = Math.max(x1, q.x + q.ex); y1 = Math.max(y1, q.y + q.ey); z1 = Math.max(z1, q.z + q.ez); cx0 = Math.min(cx0, q.x); cy0 = Math.min(cy0, q.y); cz0 = Math.min(cz0, q.z); cx1 = Math.max(cx1, q.x); cy1 = Math.max(cy1, q.y); cz1 = Math.max(cz1, q.z); }
+    D[o] = x0; D[o + 1] = y0; D[o + 2] = z0; D[o + 4] = x1; D[o + 5] = y1; D[o + 6] = z1; 
+    if (hi - lo === 1) { leaf[me] = L[A[lo]].code + prim0 + A[lo]; continue; }
+    let best = 1e18, bA = -1, bS = 0; const mn = [cx0, cy0, cz0], ln = [cx1 - cx0, cy1 - cy0, cz1 - cz0], K = ['x', 'y', 'z'];
+    for (let a = 0; a < 3; a++) { if (ln[a] < 1e-4) continue; const f = BN * 0.9999 / ln[a], k = K[a]; cnt.fill(0); for (let b = 0; b < BN; b++) { bx[b * 6] = bx[b * 6 + 1] = bx[b * 6 + 2] = 1e9; bx[b * 6 + 3] = bx[b * 6 + 4] = bx[b * 6 + 5] = -1e9; }
+      for (let i = lo; i < hi; i++) { const q = L[A[i]], b = Math.floor((q[k] - mn[a]) * f), j = b * 6; cnt[b]++; bx[j] = Math.min(bx[j], q.x - q.ex); bx[j + 1] = Math.min(bx[j + 1], q.y - q.ey); bx[j + 2] = Math.min(bx[j + 2], q.z - q.ez); bx[j + 3] = Math.max(bx[j + 3], q.x + q.ex); bx[j + 4] = Math.max(bx[j + 4], q.y + q.ey); bx[j + 5] = Math.max(bx[j + 5], q.z + q.ez); }
+      for (let s = 1; s < BN; s++) { let c = 0; for (const [u, v] of [[0, s], [s, BN]]) { let N = 0, a0 = 1e9, a1 = 1e9, a2 = 1e9, b0 = -1e9, b1 = -1e9, b2 = -1e9; for (let b = u; b < v; b++) if (cnt[b]) { const j = b * 6; N += cnt[b]; a0 = Math.min(a0, bx[j]); a1 = Math.min(a1, bx[j + 1]); a2 = Math.min(a2, bx[j + 2]); b0 = Math.max(b0, bx[j + 3]); b1 = Math.max(b1, bx[j + 4]); b2 = Math.max(b2, bx[j + 5]); } if (!N) { c = 1e18; break; } const dx = b0 - a0, dy = b1 - a1, dz = b2 - a2; c += N * (dx * dy + dy * dz + dz * dx); } if (c < best) { best = c; bA = a; bS = s; } } }
+    let mid = (lo + hi) >> 1;
+    if (bA >= 0) { const f = BN * 0.9999 / ln[bA], k = K[bA]; let i = lo, j = hi - 1; while (i <= j) { if (Math.floor((L[A[i]][k] - mn[bA]) * f) < bS) i++; else { const t = A[i]; A[i] = A[j]; A[j--] = t; } } if (i > lo && i < hi) mid = i; }
+    kid[me] = [0, 0, bA < 0 ? 0 : bA]; st.push([mid, hi, me, 1], [lo, mid, me, 0]);
+  }
+  yield;
+  // لكل اتجاه من الـ8: مين يتزار الأول (الأقرب للشعاع) ولو الشعاع عدّى من جنبه يروح فين. الرقمين في رقم واحد، والسالب معناه ورقة (حاجة بتتخبط)
+  const go = (q, nx, oc) => { const k = kid[q]; let hit = nx; if (k) { const f = (oc >> k[2]) & 1, a = k[f], b = k[1 - f]; hit = a; go(a, b, oc); go(b, nx, oc); } D[(q + (oc >> 1) * RT.NN) * 8 + (oc & 1 ? 7 : 3)] = k ? hit * 2048 + nx : -(leaf[q] * 2048 + nx) - 1; };
+  for (let c = 1; c < 4; c++) D.copyWithin((node0 + c * RT.NN) * 8, node0 * 8, n * 8);
+  for (let oc = 0; oc < 8; oc++) go(node0, n, oc);
+  return n;
+}
+const rtTree = (L, n0, p0, D) => { const g = rtTreeG(L, n0, p0, D); let q; do q = g.next(); while (!q.done); return q.value; };
+const rtMeshOk = o => { const m = o.material, a = Array.isArray(m) ? m[0] : m; return !o.isSkinnedMesh && !o.__instMesh && !o.isInstancedMesh && a && a.visible && !a.transparent && !a.isShaderMaterial && !(o.geometry.type === 'SphereGeometry' && o.geometry.parameters.radius > 50); };
+// اللاعب نفسه: بيبان في الإزاز والبلاط (منظور الشخص الأول مابيرسموش)
+function rtMe() {
+  const p = state.player; if (!RT.me) { const R = Math.random; Math.random = () => 0.6; try { RT.me = makePerson({ shirt: '#2e6da4', skin: '#d9a066', hair: '#2b1b10', pants: '#2b3440', shoe: '#1b1b1b', style: 'short', jacket: false, noReal: true, height: 1.0 }); } finally { Math.random = R; } }
+  const g = RT.me, u = g.userData, s = player.moving ? Math.sin(player.phase) * 0.5 : 0;
+  g.visible = !state.riding && !milRiding(); g.position.set(p.x, camera.position.y - 1.65, p.z); g.rotation.y = p.yaw + Math.PI; u.lL.rotation.x = s; u.lR.rotation.x = -s; u.aL.rotation.x = -s * 0.8; u.aR.rotation.x = s * 0.8; g.updateMatrixWorld(); return g;
+}
+function* rtScan(o) {
+  const cam = camera.position.clone(), t0 = performance.now(); let n = 0; RT.pass = (RT.pass || 0) + 1;
+  const act = new Set(typeof RP !== 'undefined' ? RP.active.map(e => e.obj) : []), root = new Map(typeof RP !== 'undefined' ? RP.active.map(e => [e.inst && e.inst.root, 1]) : []);
+  const mov = new Set([rtMe(), ...npcs.map(q => q.mesh), ...cars.map(q => q.mesh)]), st = [[scene, false, false], [RT.me, false, true]], cand = [], v = new THREE.Vector3();
+  while (st.length) {
+    const [q, f, d] = st.pop(); if ((!q.visible && !f) || root.has(q)) continue;
+    const F = f || act.has(q), dn = d || mov.has(q) || !!q.__rtd;
+    if (q.isMesh && (rtMeshOk(q) || (F && !q.isSkinnedMesh))) {
+      const g = q.geometry; if (!g.boundingSphere) g.computeBoundingSphere();
+      const r = g.boundingSphere.radius * q.matrixWorld.getMaxScaleOnAxis(), D = Math.max(0, v.copy(g.boundingSphere.center).applyMatrix4(q.matrixWorld).distanceTo(cam) - r);
+      if (D < o.near && r / (D + 2) > 0.012) cand.push([r / (D + 2), q, dn]);
+    }
+    for (const c of q.children) st.push([c, F, dn]);
+    if (++n % 150 === 0) yield;
+  }
+  cand.sort((a, b) => b[0] - a[0]);
+  const S = [], Y = []; let i = 0;
+  for (const [, q, dn] of cand) {
+    const m = q.material, L = rtGeo(q.geometry), arr = Array.isArray(m) ? m : null, base = arr ? arr[0] : m;
+    for (const l of L) {
+      const e = { m: q, l, mat: base }; rtPlace(e); const D = Math.max(0, Math.hypot(Math.max(0, Math.abs(e.x - cam.x) - e.ex), Math.max(0, Math.abs(e.y - cam.y) - e.ey), Math.max(0, Math.abs(e.z - cam.z) - e.ez)));
+      e.i = Math.sqrt(e.ex * e.ey + e.ey * e.ez + e.ez * e.ex) / (D + 2); if (D < o.near && e.i > 0.008) (dn ? Y : S).push(e);
+      // وش بخامة لوحده (واجهة المحل): لوح رفيع قدام الصندوق
+      if (arr && l.pic) [[4, 0, 0, 1], [5, 0, 0, -1], [0, 1, 0, 0], [1, -1, 0, 0]].forEach(([k, x, , z]) => { const fm = arr[k]; if (!fm || fm === base || !(fm.map || fm.emissiveMap)) return; const h = l.h; const w = { m: q, mat: fm, l: { c: [l.c[0] + x * h[0], l.c[1], l.c[2] + z * h[2]], h: [x ? 0.006 : h[0], h[1], z ? 0.006 : h[2]], col: null, t: 0, pic: true } }; rtPlace(w); w.i = e.i * 1.1; if (D < o.near) S.push(w); });
+    }
+    if (++i % 25 === 0) yield;
+  }
+  yield;
+  S.sort((a, b) => b.i - a.i); Y.sort((a, b) => b.i - a.i); Y.length = Math.min(Y.length, o.dn);
+  // زحمة حاجات صغيرة (بضاعة على الرفوف): اللي جنب بعض بيبقوا صندوق واحد بمتوسط لونهم بدل ما يختفوا من الانعكاس
+  let R = [];
+  if (S.length > o.sn) { const n1 = Math.round(o.sn * 0.5), G = new Map(); R = S.splice(n1).filter(e => { const s = Math.max(e.ex, e.ey, e.ez); if (s > 0.32) return true; const k = Math.floor(e.x / 0.62) + ',' + Math.floor(e.y / 0.3) + ',' + Math.floor(e.z / 0.62); let g = G.get(k); if (!g) G.set(k, g = []); g.push(e); return false; });
+    yield; let n2 = 0;
+    for (const g of G.values()) { if (++n2 % 60 === 0) yield; if (g.length === 1) { R.push(g[0]); continue; } let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9, w = 0, im = 0; const al = [0, 0, 0], em = [0, 0, 0];
+      for (const e of g) { x0 = Math.min(x0, e.x - e.ex); y0 = Math.min(y0, e.y - e.ey); z0 = Math.min(z0, e.z - e.ez); x1 = Math.max(x1, e.x + e.ex); y1 = Math.max(y1, e.y + e.ey); z1 = Math.max(z1, e.z + e.ez); im += e.i * e.i; const a = rtMat(e.mat, e.l.col), s = e.ex * e.ey + e.ey * e.ez + e.ez * e.ex, v = a.ta >= 0 ? RT.tiles.avg[a.ta] : null; w += s; for (let j = 0; j < 3; j++) { al[j] += a.al[j] * (v ? v[j] : 1) * s; em[j] += a.te < 0 ? a.em[j] * s : 0; } }
+      R.push({ m: g[0].m, grp: true, l: { t: 0 }, x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2, hx: (x1 - x0) / 2, hy: (y1 - y0) / 2, hz: (z1 - z0) / 2, ex: (x1 - x0) / 2, ey: (y1 - y0) / 2, ez: (z1 - z0) / 2, s: 0, k: 1, yaw: true, code: 0, i: Math.sqrt(im), a: { al: al.map(v => v / w), em: em.map(v => v / w), ta: -1, te: -1, r: null } }); }
+    R.sort((a, b) => b.i - a.i); for (let i = 0; i < R.length && S.length < o.sn; i++) S.push(R[i]); }
+  for (const L of [S, Y]) { const C = new Map(); let n3 = 0; for (const e of L) { if (++n3 % 120 === 0) yield; if (e.grp) continue; const k = e.l.col ? null : e.mat; e.a = (k && C.get(k)) || rtMat(e.mat, e.l.col); if (k) C.set(k, e.a); } }
+  yield;
+  yield;
+  if (!RT.D2) RT.D2 = new Float32Array(RT.D.length); const nS = yield* rtTreeG(S, 0, 0, RT.D2); yield;   // بيتبني في نسخة على جنب وبعدين يتنقل مرة واحدة
+  for (let c = 0; c < 4; c++) RT.D.set(RT.D2.subarray(c * RT.NN * 8, (c * RT.NN + nS) * 8), c * RT.NN * 8); RT.D.set(RT.D2.subarray(RT.P * 4, (RT.P + S.length * 5) * 4), RT.P * 4);
+  RT.stat = S; RT.dyn = Y; RT.at = cam; RT.meshes = [...new Set(S.map(e => e.m))].map(m => ({ m, e: Float32Array.from(m.matrixWorld.elements) }));
+  for (const e of Y) rtPlace(e);
+  RT.nS = nS; RT.U.rtN.value = rtTree(Y, nS, o.sn, RT.D); RT.tex.needsUpdate = true; RT.ready = true;
+  RT.info = { cand: cand.length, small: R.length, stat: S.length, dyn: Y.length, nodes: RT.U.rtN.value, tiles: RT.tiles.map.size, passMs: Math.round(performance.now() - t0) };
+}
+// حارس السرعة: لو اللعبة بتقطّع، يقفل الأشعة لحظة ويقارن. لو هي السبب (مرتين) يقفلها ويقولك. لو اخترت المستوى بإيدك مابيتدخلش
+const RTG = { last: 0, a: [], base: 0, trial: 0, wait: 0, hits: 0 };
+function rtGuard(now = performance.now()) {
+  const G = RTG, dt = now - G.last; G.last = now;
+  if (settings.rtPick || !PBR.rt || !RT.ready && !G.trial || panelOpen() || document.hidden || dt > 400 || dt <= 0) { if (G.trial) { G.trial = 0; RT.off = false; } G.a.length = 0; return; }
+  if (now < G.wait) return;
+  G.a.push(dt); if (G.a.length < (G.trial ? 40 : 70)) return;
+  const a = G.a.slice(8).sort((x, y) => x - y), med = a[a.length >> 1]; G.a.length = 0;
+  if (!G.trial) { if (med > 32) { G.trial = 1; G.base = med; RT.off = true; } return; }
+  G.trial = 0; RT.off = false;
+  if (G.base > med * 1.18 && G.base - med > 5) { if (++G.hits >= 2) { G.hits = 0; settings.rt = 0; saveSettings(); pbrRefresh(); toast('قفلت تتبّع الأشعة عشان اللعبة تفضل سلسة على جهازك. تقدر ترجّعه من الإعدادات', '', 6000); return; } G.wait = now + 6000; }
+  else { G.hits = 0; G.wait = now + 60000; }
+}
+// كل فريم قبل الرسم: شوية شغل على المشهد المبسّط (ميزانية صغيرة) + مكان اللي بيتحرك
+function rtTick(all) {
+  const U = PBR.U; if (!U || !RT.U) return;
+  if (!all) rtGuard();
+  if (!PBR.lv || !PBR.rt || RT.off) { U.rtN.value = 0; RT.job = null; RT.ready = false; return; }
+  const o = RT_LV[PBR.rt], t0 = performance.now(), lim = all ? 1e15 : t0 + 1.2; if (!RT.tiles || RT.tiles.lv !== PBR.rt) { rtTilesMake(o); RT.tiles.lv = PBR.rt; RT.job = null; RT.at = null; RT.nextT = 0; }
+  rtTilesWork(all ? 1e15 : t0 + 1.5);
+  if (!RT.job && (all || (t0 > RT.nextT && (!RT.at || t0 > RT.nextT + 1800 || RT.at.distanceToSquared(camera.position) > 2)))) { RT.job = rtScan(o); RT.nextT = t0 + 700; }
+  while (RT.job && performance.now() < lim) { const q = performance.now(); if (RT.job.next().done) RT.job = null; if (RT.prof) RT.prof.push(performance.now() - q); }
+  if (!RT.ready) return;
+  for (const q of RT.meshes) { const a = q.m.matrixWorld.elements, b = q.e; if (Math.abs(a[12] - b[12]) + Math.abs(a[13] - b[13]) + Math.abs(a[14] - b[14]) + Math.abs(a[0] - b[0]) + Math.abs(a[2] - b[2]) + Math.abs(a[6] - b[6]) > 0.004) { q.m.__rtd = true; q.e.set(a); RT.at = null; } }
+  if (RT.dyn.length) { if (RT.me) rtMe(); let ch = false; for (const e of RT.dyn) { const x = e.x, y = e.y, z = e.z, s = e.s; rtPlace(e); if (Math.abs(x - e.x) + Math.abs(y - e.y) + Math.abs(z - e.z) + Math.abs(s - e.s) > 0.002) ch = true; } if (ch) { U.rtN.value = rtTree(RT.dyn, RT.nS, o.sn, RT.D); RT.tex.needsUpdate = true; } }
+  RT.ms = performance.now() - t0;
 }
 const matCache = {};
 const matCache2 = {};
@@ -2533,7 +2844,7 @@ function forSalePanel(p) {
 // ---------- الإعدادات ----------
 const SETTINGS_KEY = 'life-street-settings-v1';
 const settings = Object.assign(
-  { quality: isTouch ? 'medium' : 'high', sens: 1, joySide: 'left', minimap: true, timeSpeed: 2, realPeople: 'mid', instancing: true, subdiv: isTouch ? 1 : 2, bevel: isTouch ? 1 : 2, pbr: isTouch ? 1 : 2, clearcoat: true },
+  { quality: isTouch ? 'medium' : 'high', sens: 1, joySide: 'left', minimap: true, timeSpeed: 2, realPeople: 'mid', instancing: true, subdiv: isTouch ? 1 : 2, bevel: isTouch ? 1 : 2, pbr: isTouch ? 1 : 2, clearcoat: true, rt: isTouch ? 1 : 2 },
   (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch (e) { return {}; } })()
 );
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {} }
@@ -2556,7 +2867,7 @@ function applySettings() {
   ssRefresh(); bvRefresh(); pbrRefresh();
   rpKick();
 }
-const GAME_VER = 91;   // رقم النسخة: بيظهر في الإعدادات وبيقولك لما اللعبة تتحدّث
+const GAME_VER = 92;   // رقم النسخة: بيظهر في الإعدادات وبيقولك لما اللعبة تتحدّث
 function openSettings() {
   if (panelOpen()) return;
   openPanel('الإعدادات', `ظبط اللعبة على جهازك · النسخة ${GAME_VER}`, body => {
@@ -2571,6 +2882,7 @@ function openSettings() {
       <div class="setting"><b>شطف الحروف (Bevel)</b><small>حروف المباني والرفوف والكراتين والمكاتب والأبواب مشطوفة شطفة صغيرة بتمسك النور بدل الحروف الحادة. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('bevel', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
       <div class="setting"><b>خامات واقعية (PBR)</b><small>الدهان والإزاز والمعدن والرخام بيلمعوا ويعكسوا السما واللمبات، والخشب والمحارة والأسفلت ليهم ملمس. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('pbr', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
       <div class="setting"><b>ورنيش الدهان (Clear Coat)</b><small>طبقة ورنيش شفافة فوق دهان العربيات والخشب المدهون، بتعكس السما وعواميد النور بالليل. بتشتغل لما «خامات واقعية» تكون شغالة.</small>${seg('clearcoat', [['true', 'شغال'], ['false', 'مقفول']])}</div>
+      ${rtSupported() ? `<div class="setting"><b>تتبّع الأشعة (Ray Tracing)</b><small>الإزاز والعربيات والبلاط اللامع بيعكسوا اللي حواليهم بجد: المباني والعربيات والناس وانت كمان. دي أتقل حاجة على الموبايل: لو قطّع اختار «مقفول». بتشتغل لما «خامات واقعية» تكون شغالة.</small>${seg('rt', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>` : ''}
       <div class="setting"><b>سرعة الوقت</b><small>كل ثانية حقيقية بكام دقيقة في اللعبة.</small>${seg('timeSpeed', [[1, 'بطيء'], [2, 'عادي'], [4, 'سريع']])}</div>
       <div class="setting"><b>الخريطة الصغيرة</b>${seg('minimap', [['true', 'ظاهرة'], ['false', 'مخفية']])}</div>
       ${mindSettingsHTML()}
@@ -2596,6 +2908,7 @@ function openSettings() {
       set: kv => {
         const [k, v] = kv.split('=');
         settings[k] = v === 'true' ? true : v === 'false' ? false : isNaN(+v) ? v : +v;
+        if (k === 'rt') settings.rtPick = true;
         saveSettings(); applySettings(); rerender();
       },
       cloudUp: () => { save(); cloudUpload(true).then(ok => toast(ok ? 'اترفع الحفظ أونلاين ✓' : 'مقدرتش أرفع دلوقتي', ok ? 'good' : 'bad')); },
@@ -14635,7 +14948,7 @@ function frame(t) {
   updateCamera(); pbrTick();
   rpUpdate(dt);
   if (!(LLM.busy && panelOpen())) {
-    scene.updateMatrixWorld(); instTick();   // التجميع بيقرا المصفوفات اللي لسه متحسبة، والرسم مش هيحسبها تاني
+    scene.updateMatrixWorld(); instTick(); rtTick();   // التجميع بيقرا المصفوفات اللي لسه متحسبة، والرسم مش هيحسبها تاني
     scene.autoUpdate = false; renderer.render(scene, camera); scene.autoUpdate = true;
   }
   hudTimer += dt; if (hudTimer > 0.2) { hudTimer = 0; updateHUD(); drawMini(); updateNotice(); }
