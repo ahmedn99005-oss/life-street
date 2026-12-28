@@ -2290,7 +2290,7 @@ function forSalePanel(p) {
 // ---------- الإعدادات ----------
 const SETTINGS_KEY = 'life-street-settings-v1';
 const settings = Object.assign(
-  { quality: isTouch ? 'medium' : 'high', sens: 1, joySide: 'left', minimap: true, timeSpeed: 2, realPeople: 'mid' },
+  { quality: isTouch ? 'medium' : 'high', sens: 1, joySide: 'left', minimap: true, timeSpeed: 2, realPeople: 'mid', instancing: true },
   (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch (e) { return {}; } })()
 );
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {} }
@@ -2312,7 +2312,7 @@ function applySettings() {
   resize();
   rpKick();
 }
-const GAME_VER = 86;   // رقم النسخة: بيظهر في الإعدادات وبيقولك لما اللعبة تتحدّث
+const GAME_VER = 87;   // رقم النسخة: بيظهر في الإعدادات وبيقولك لما اللعبة تتحدّث
 function openSettings() {
   if (panelOpen()) return;
   openPanel('الإعدادات', `ظبط اللعبة على جهازك · النسخة ${GAME_VER}`, body => {
@@ -2322,6 +2322,7 @@ function openSettings() {
       <div class="setting"><b>حساسية النظر</b><small>سرعة لف الكاميرا بالصباع أو الماوس.</small>
         <div class="range"><input id="sens" type="range" min="0.4" max="2.5" step="0.1" value="${settings.sens}"><output id="sensOut">${settings.sens.toFixed(1)}×</output></div></div>
       <div class="setting"><b>مكان الجويستيك</b><small>الإيد اللي بتمشي بيها على الموبايل. زراير «ادخل» و«اركب» بتروح الناحية التانية.</small>${seg('joySide', [['left', 'شمال'], ['right', 'يمين']])}</div>
+      <div class="setting"><b>تجميع الرسم (Instancing)</b><small>الحاجات المتكررة (الناس، الصناديق، الكراتين، الأعمدة، الشجر…) بتترسم مع بعض مرة واحدة بدل مئات المرات، فاللعبة تبقى أخف وأسرع والشكل هو هو. لو شفت حاجة غريبة في الرسم اقفله.${INST.on ? ` شغال دلوقتي: ${INST.stat.members} حاجة في ${INST.stat.groups} مجموعة.` : ''}</small>${seg('instancing', [['true', 'شغال'], ['false', 'مقفول']])}</div>
       <div class="setting"><b>سرعة الوقت</b><small>كل ثانية حقيقية بكام دقيقة في اللعبة.</small>${seg('timeSpeed', [[1, 'بطيء'], [2, 'عادي'], [4, 'سريع']])}</div>
       <div class="setting"><b>الخريطة الصغيرة</b>${seg('minimap', [['true', 'ظاهرة'], ['false', 'مخفية']])}</div>
       ${mindSettingsHTML()}
@@ -13505,6 +13506,328 @@ function migrate(s) {
   return s;
 }
 
+// ================= Instancing: الحاجات المتكررة بتترسم مرة واحدة =================
+// أي مجسمات ليها نفس الشكل وقريبة من بعض بتتجمع في InstancedMesh واحد (أمر رسم واحد للكارت بدل مئات):
+//  - نفس الشكل حتى لو المقاس مختلف (صناديق/أسطوانات/شجر بأحجام مختلفة)
+//  - نفس الخامة حتى لو اللون مختلف (كل نسخة بلونها)
+//  - الناس والعربيات (الأجزاء الملونة): كل نسخة بألوانها هي (لبس، بشرة، شعر…)
+// المجسم الأصلي بيفضل في المشهد زي ما هو (مكانه وظهوره وحركته وكل الكود اللي بيلعب فيه)، بس بيتنقل لطبقة مش بتترسم،
+// وكل فريم بنقرا منه مكانه وظهوره ولونه ونحدّث النسخة المجمعة لو حاجة اتغيرت. كده الشكل هو هو والرسم أخف بكتير.
+const INST = { on: false, ok: null, groups: [], pend: new Map(), scanT: 0, scans: 0, f: 0, LAYER: 31, CELL: 48, MIN: 2, PAL: 12, stat: { groups: 0, members: 0, scanMs: 0, syncMs: 0 } };
+let _iT, _iV, _iSph, _iBox, _iNoopB, _iNoopA, _iNoopC;
+function instSupported() {
+  if (INST.ok !== null) return INST.ok;
+  if (!renderer) return false;
+  _iT = new THREE.Matrix4(); _iV = new THREE.Vector3(); _iSph = new THREE.Sphere(); _iBox = new THREE.Box3();
+  _iNoopB = THREE.Object3D.prototype.onBeforeRender; _iNoopA = THREE.Object3D.prototype.onAfterRender; _iNoopC = THREE.Material.prototype.onBeforeCompile;
+  return (INST.ok = !!THREE.InstancedMesh && (renderer.capabilities.isWebGL2 || !!renderer.extensions.get('ANGLE_instanced_arrays')));
+}
+// بصمة الشكل: بنشيل منه المكان والمقاس، والألوان بتتحول لـ"خانات" (كل لون خانة) عشان الألوان تتحط لكل نسخة لوحدها
+function instGeo(g) {
+  if (g.__ii !== undefined) return g.__ii;
+  let info = null;
+  const pos = g.attributes.position;
+  const ok = pos && pos.isBufferAttribute && pos.itemSize === 3 && pos.count > 0 && pos.count <= 8000
+    && !Object.keys(g.morphAttributes).length && g.drawRange.start === 0 && g.drawRange.count === Infinity
+    && Object.values(g.attributes).every(a => a.isBufferAttribute && !a.isInterleavedBufferAttribute && !a.isInstancedBufferAttribute);
+  if (ok) {
+    g.computeBoundingBox();
+    const c = g.boundingBox.getCenter(new THREE.Vector3()), s = g.boundingBox.getSize(new THREE.Vector3());
+    const nrm = g.attributes.normal;
+    let axis = !!nrm;
+    if (nrm) for (let i = 0, a = nrm.array; i < a.length; i += 3) {
+      if ((Math.abs(a[i]) > 1e-5) + (Math.abs(a[i + 1]) > 1e-5) + (Math.abs(a[i + 2]) > 1e-5) > 1) { axis = false; break; }
+    }
+    // الأوجه المستقيمة: مقاس لكل محور. غير كده: تكبير متساوي بس (عشان اتجاه الإضاءة مايتغيرش)
+    const u = s.length() > 1e-6 ? s.length() : 1;
+    const sc = axis ? new THREE.Vector3(s.x > 1e-6 ? s.x : 1, s.y > 1e-6 ? s.y : 1, s.z > 1e-6 ? s.z : 1) : new THREE.Vector3(u, u, u);
+    // الألوان → خانات (لو كل الألوان 8-bit وعددها قليل)
+    const col = g.attributes.color;
+    let pal = null, slots = null;
+    if (col && col.itemSize === 3) {
+      const a = col.array, map = new Map(), list = [];
+      slots = new Float32Array(col.count);
+      for (let i = 0; i < col.count; i++) {
+        const r = a[i * 3] * 255, gg = a[i * 3 + 1] * 255, b = a[i * 3 + 2] * 255, R = Math.round(r), G = Math.round(gg), B = Math.round(b);
+        if (Math.abs(r - R) > 2e-3 || Math.abs(gg - G) > 2e-3 || Math.abs(b - B) > 2e-3 || R < 0 || R > 255 || G < 0 || G > 255 || B < 0 || B > 255) { slots = null; break; }
+        const k = R * 65536 + G * 256 + B;
+        let sl = map.get(k);
+        if (sl === undefined) { if (list.length >= INST.PAL) { slots = null; break; } sl = list.length; map.set(k, sl); list.push(k); }
+        slots[i] = sl;
+      }
+      if (slots) { pal = new Float32Array(INST.PAL); list.forEach((k, i) => { pal[i] = k; }); }
+    }
+    let h = 2166136261;
+    const mix = v => { h = Math.imul(h ^ v, 16777619); };
+    for (const nm of Object.keys(g.attributes).sort()) {
+      const at = g.attributes[nm], a = at.array, n = at.itemSize, P = nm === 'position';
+      mix(nm.length * 31 + n); mix(nm.charCodeAt(0)); mix(at.normalized ? 1 : 0);
+      if (nm === 'color' && slots) { mix(4242); for (let i = 0; i < slots.length; i++) mix(slots[i]); continue; }
+      const q = nm === 'color' ? 1e3 : 1e4;
+      for (let i = 0; i < a.length; i++) {
+        let v = a[i];
+        if (P) { const k = i % 3; v = k === 0 ? (v - c.x) / sc.x : k === 1 ? (v - c.y) / sc.y : (v - c.z) / sc.z; }
+        mix(Math.round(v * q) | 0);
+      }
+    }
+    if (g.index) { mix(7777); const a = g.index.array; for (let i = 0; i < a.length; i++) mix(a[i]); }
+    info = { key: (h >>> 0).toString(36) + ':' + pos.count + ':' + (g.index ? g.index.count : 0) + (axis ? 'a' : 'u'), c, sc, size: s, pal, slots };
+  }
+  g.__ii = info; return info;
+}
+// بصمة الخامة من غير اللون (اللون بيتحط لكل نسخة). الخامات الغريبة بتتجمع بالخامة نفسها بس
+const _iMatTypes = { MeshLambertMaterial: 1, MeshPhongMaterial: 1, MeshStandardMaterial: 1, MeshBasicMaterial: 1 };
+function instMatKey(m) {
+  if (!_iMatTypes[m.type] || m.onBeforeCompile !== _iNoopC || m.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey) return 'u' + m.uuid;
+  const t = x => x ? x.uuid : '-', n = x => x === undefined || x === null ? '' : typeof x === 'number' ? +x.toFixed(4) : x.isColor ? x.getHex() : x;
+  return [m.type, m.side, m.flatShading, m.vertexColors, m.fog, m.alphaTest, m.wireframe, m.depthTest, m.depthWrite, m.colorWrite, m.polygonOffset, m.polygonOffsetFactor, m.polygonOffsetUnits,
+    m.blending, m.toneMapped, m.dithering, m.skinning, m.morphTargets, m.morphNormals, m.opacity, t(m.map), t(m.emissiveMap), t(m.alphaMap), t(m.lightMap), t(m.aoMap), t(m.specularMap), t(m.envMap),
+    t(m.normalMap), t(m.bumpMap), t(m.roughnessMap), t(m.metalnessMap), t(m.displacementMap), n(m.emissive), n(m.emissiveIntensity), n(m.roughness), n(m.metalness), n(m.shininess), n(m.specular),
+    n(m.reflectivity), n(m.refractionRatio), m.combine, n(m.lightMapIntensity), n(m.aoMapIntensity), n(m.bumpScale)].join(',');
+}
+function instOk(o) {
+  if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o.__inst || o.__noInst) return false;
+  const m = o.material;
+  if (!m || Array.isArray(m) || m.transparent || !m.visible || m.isShaderMaterial || m.isRawShaderMaterial || m.isMeshDepthMaterial || m.isMeshDistanceMaterial) return false;
+  if (o.layers.mask !== 1 || o.renderOrder !== 0 || o.onAfterRender !== _iNoopA || o.customDepthMaterial || o.customDistanceMaterial || o.morphTargetInfluences) return false;
+  if (o.matrixWorld.determinant() < 0) return false;
+  const gi = instGeo(o.geometry);
+  if (!gi) return false;
+  // أرضيات وحيطان كبيرة رفيعة: مفيش منها مكسب، وبيبقى فوقها حاجات لازقة فيها (ترتيب الرسم مهم)
+  const e = o.matrixWorld.elements, bs = gi.size;
+  const d = [bs.x * Math.hypot(e[0], e[1], e[2]), bs.y * Math.hypot(e[4], e[5], e[6]), bs.z * Math.hypot(e[8], e[9], e[10])].sort((a, b) => a - b);
+  if (d[0] < 0.05 && d[1] * d[2] > 8) return false;
+  return true;
+}
+// ظاهر فعلًا؟ (هو وكل اللي فوقه، ومتعلق في المشهد) — بنحفظ النتيجة للأب في نفس الفريم
+function instVis(q) {
+  if (q === scene) return true;
+  if (!q || !q.visible) return false;
+  if (q.__ivf === INST.f) return q.__ivv;
+  q.__ivf = INST.f; return (q.__ivv = instVis(q.parent));
+}
+function instAttached(o) { let q = o.parent; while (q && q !== scene) q = q.parent; return q === scene; }
+function instScan(full) {
+  const t0 = performance.now();
+  scene.updateMatrixWorld();
+  const touched = new Set();
+  scene.traverse(o => {
+    if (!o.isMesh || o.__inst || o.__instMesh) return;
+    if (o.__iseen && !full) return;
+    o.__iseen = true;
+    if (!instOk(o)) return;
+    const gi = o.geometry.__ii, m = o.material, mk = instMatKey(m), pm = !!(gi.pal && m.vertexColors && mk[0] !== 'u');
+    _iV.setFromMatrixPosition(o.matrixWorld);
+    const ck = !pm && m.vertexColors && gi.pal ? ':' + gi.pal.join('.') : '';   // مش هيتلون لكل نسخة: لازم نفس الألوان بالظبط
+    const k = gi.key + (pm ? 'P' : ck) + '|' + mk + '|' + (o.castShadow ? 1 : 0) + (o.receiveShadow ? 1 : 0) + (o.frustumCulled ? 1 : 0) + '|' + Math.floor(_iV.x / INST.CELL) + ',' + Math.floor(_iV.z / INST.CELL);
+    let p = INST.pend.get(k);
+    if (!p) INST.pend.set(k, p = { key: k, mk, pm, list: [], gr: null });
+    o.__ikey = k;
+    if (!p.list.includes(o)) p.list.push(o);
+    touched.add(p);
+  });
+  // اللي اتشال من المشهد خالص يطلع من المجموعة (ولو رجع تاني هيتجمع من جديد)
+  if (full) for (const gr of INST.groups) for (let i = gr.mem.length - 1; i >= 0; i--) if (!instAttached(gr.mem[i])) instLeave(gr.mem[i], false, true);
+  for (const p of (full ? INST.pend.values() : touched)) {
+    p.list = p.list.filter(o => !o.__noInst && o.__ikey === p.key && (o.__inst ? o.__inst === p.gr : instAttached(o)));
+    const fresh = p.list.filter(o => !o.__inst);
+    if (p.gr) { if (fresh.length) instJoin(p.gr, fresh); }
+    else if (fresh.length >= INST.MIN) p.gr = instMake(p, fresh);
+  }
+  if (full) for (const [k, p] of INST.pend) if (!p.list.length && !p.gr) INST.pend.delete(k);
+  // مجموعات فضيت خالص: نشيلها
+  for (let i = INST.groups.length - 1; i >= 0; i--) {
+    const gr = INST.groups[i];
+    if (gr.mem.length) continue;
+    scene.remove(gr.mesh); gr.mesh.dispose(); gr.geo.dispose(); if (gr.own) gr.mat.dispose();
+    if (gr.p.gr === gr) gr.p.gr = null;
+    INST.groups.splice(i, 1);
+  }
+  INST.stat.groups = INST.groups.length; INST.stat.members = INST.groups.reduce((s, g) => s + g.mem.length, 0);
+  INST.stat.scanMs = performance.now() - t0;
+}
+// الخامة اللي المجموعة بترسم بيها: نسخة بيضا من خامة أول واحد (واللون بييجي من كل نسخة)، وفي حالة الخانات: الألوان من البالِتّة
+const _iPalVS = `
+attribute vec4 ipalA;
+attribute vec4 ipalB;
+attribute vec4 ipalC;
+vec3 iUnpack( float v ) { float r = floor( v / 65536.0 ); float g = floor( ( v - r * 65536.0 ) / 256.0 ); return vec3( r, g, v - r * 65536.0 - g * 256.0 ) / 255.0; }`;
+const _iPalCol = `
+#ifdef USE_COLOR
+{
+	float s = color.r;
+	vec4 q = s < 3.5 ? ipalA : ( s < 7.5 ? ipalB : ipalC );
+	float t = s - ( s < 3.5 ? 0.0 : ( s < 7.5 ? 4.0 : 8.0 ) );
+	vColor = iUnpack( t < 0.5 ? q.x : ( t < 1.5 ? q.y : ( t < 2.5 ? q.z : q.w ) ) );
+#ifdef USE_INSTANCING_COLOR
+	vColor *= instanceColor.xyz;
+#endif
+}
+#endif`;
+function instPalCompile(sh) {
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>' + _iPalVS).replace('#include <color_vertex>', '#include <color_vertex>' + _iPalCol);
+}
+function instMake(p, list) {
+  const o0 = list[0], g0 = o0.geometry, gi = g0.__ii;
+  const geo = new THREE.BufferGeometry();
+  for (const [nm, at] of Object.entries(g0.attributes)) {
+    let a = at.array.slice();
+    if (nm === 'position') for (let i = 0; i < a.length; i += 3) { a[i] = (a[i] - gi.c.x) / gi.sc.x; a[i + 1] = (a[i + 1] - gi.c.y) / gi.sc.y; a[i + 2] = (a[i + 2] - gi.c.z) / gi.sc.z; }
+    if (nm === 'color' && p.pm) { a = new Float32Array(at.count * 3); for (let i = 0; i < at.count; i++) a[i * 3] = gi.slots[i]; }
+    geo.setAttribute(nm, new THREE.BufferAttribute(a, at.itemSize, at.normalized));
+  }
+  if (g0.index) geo.setIndex(new THREE.BufferAttribute(g0.index.array.slice(), 1));
+  geo.computeBoundingSphere();
+  const colored = p.mk[0] !== 'u';
+  let mat = o0.material;
+  if (colored) {
+    mat = o0.material.clone(); mat.color.setRGB(1, 1, 1);
+    if (p.pm) mat.onBeforeCompile = instPalCompile;
+  }
+  const gr = { p, key: gi.key, geo, base: geo.boundingSphere.clone(), mat, own: colored, colored, pm: p.pm, rep: o0.material, repV: o0.material.version, vprog: null, vmat: o0.material.id,
+    cast: o0.castShadow, recv: o0.receiveShadow, fc: o0.frustumCulled, mem: [], mesh: null, cap: 0, dirty: true };
+  INST.groups.push(gr);
+  instJoin(gr, list);
+  return gr;
+}
+function instJoin(gr, list) {
+  for (const o of list) {
+    o.__inst = gr; o.__ig = o.geometry; o.__imat = o.material; o.__iver = o.material.version; o.__iv = null; o.__icol = null; o.__im = o.__im || new Float64Array(16); o.__ilay = o.layers.mask;
+    o.__iobr = o.onBeforeRender !== _iNoopB;
+    o.layers.set(INST.LAYER); gr.mem.push(o);
+  }
+  if (gr.mem.length > gr.cap) {
+    if (gr.mesh) { scene.remove(gr.mesh); gr.mesh.dispose(); gr.geo.dispose(); }
+    gr.cap = gr.mem.length + Math.min(64, Math.ceil(gr.mem.length * 0.25));
+    const im = new THREE.InstancedMesh(gr.geo, gr.mat, gr.cap);
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    if (gr.colored) im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(gr.cap * 3), 3);
+    if (gr.pm) for (const nm of ['ipalA', 'ipalB', 'ipalC']) gr.geo.setAttribute(nm, new THREE.InstancedBufferAttribute(new Float32Array(gr.cap * 4), 4));
+    im.castShadow = gr.cast; im.receiveShadow = gr.recv; im.frustumCulled = gr.fc; im.matrixAutoUpdate = false; im.count = 0; im.visible = false; im.__instMesh = true; im.__igr = gr;
+    scene.add(im); gr.mesh = im;
+  }
+  gr.dirty = true;
+}
+// المجسم يرجع يترسم لوحده (اتغيرت خامته/شكله، أو اتشال من المشهد)
+function instLeave(o, forever, detached) {
+  const gr = o.__inst; if (!gr) return;
+  if (o.layers.mask === 1 << INST.LAYER) o.layers.mask = o.__ilay;
+  o.__inst = null; o.__iseen = false;
+  if (!detached) o.__ijump = (o.__ijump || 0) + 1;
+  if (forever || o.__ijump > 6) o.__noInst = true;   // بيتغير كتير: سيبه يترسم لوحده على طول
+  const i = gr.mem.indexOf(o); if (i >= 0) gr.mem.splice(i, 1);
+  // كان هو صاحب الخامة الأصلية: خامة واحد تاني من المجموعة تبقى الأصل
+  if (gr.colored && o.__imat === gr.rep && gr.mem.length && !gr.mem.some(x => x.__imat === gr.rep)) { gr.rep = gr.mem[0].__imat; gr.repV = gr.rep.version; }
+  gr.dirty = true;
+}
+// نفس الخامة؟ (لو خامة تانية بنفس المواصفات: نتأكد إن اللي بيتغير بالليل/النهار لسه زي الأولى)
+function instSameMat(o, m, r, gr) {
+  // needsUpdate (زي تغيير الظل من الإعدادات): لو مواصفاتها لسه زي المجموعة كمّل عادي
+  if (m.version !== o.__iver) { if (instMatKey(m) !== gr.p.mk) return false; o.__iver = m.version; }
+  if (m.visible !== r.visible || m.opacity !== r.opacity || m.map !== r.map || m.emissiveMap !== r.emissiveMap) return false;
+  if (m.emissive && (m.emissiveIntensity !== r.emissiveIntensity || !m.emissive.equals(r.emissive))) return false;
+  return true;
+}
+function instSync() {
+  const t0 = performance.now();
+  INST.f++;
+  for (let gi = INST.groups.length - 1; gi >= 0; gi--) {
+    const gr = INST.groups[gi], mem = gr.mem;
+    let dirty = gr.dirty, order = gr.dirty;
+    if (gr.colored) {
+      // الخامة الأصلية عملت needsUpdate: لو مواصفاتها اتغيرت الكل يرجع يترسم لوحده ويتجمع تاني، غير كده النسخة تتحدث بس
+      const r = gr.rep, c = gr.mat;
+      if (r.version !== gr.repV) {
+        gr.repV = r.version;
+        if (instMatKey(r) !== gr.p.mk) { for (let i = mem.length - 1; i >= 0; i--) instLeave(mem[i]); continue; }
+        c.needsUpdate = true;
+      }
+      // اللي بيتغير في الخامة الأصلية (إضاءة الليل مثلًا) يتنقل للنسخة
+      if (c.opacity !== r.opacity) c.opacity = r.opacity;
+      if (c.visible !== r.visible) c.visible = r.visible;
+      if (c.map !== r.map) c.map = r.map;
+      if (c.emissiveMap !== r.emissiveMap) c.emissiveMap = r.emissiveMap;
+      if (r.emissive) { if (c.emissiveIntensity !== r.emissiveIntensity) c.emissiveIntensity = r.emissiveIntensity; if (!c.emissive.equals(r.emissive)) c.emissive.copy(r.emissive); }
+    }
+    for (let i = mem.length - 1; i >= 0; i--) {
+      const o = mem[i], m = o.material;
+      if (o.geometry !== o.__ig || o.layers.mask !== 1 << INST.LAYER || !o.parent) { instLeave(o, false, !o.parent); dirty = order = true; continue; }
+      if (m !== o.__imat) { instLeave(o); dirty = order = true; continue; }
+      if (gr.colored) {
+        if (m !== gr.rep && !instSameMat(o, m, gr.rep, gr)) { instLeave(o); dirty = order = true; continue; }
+        const cc = m.color, s = o.__icol || (o.__icol = [-1, -1, -1]);
+        if (cc.r !== s[0] || cc.g !== s[1] || cc.b !== s[2]) { s[0] = cc.r; s[1] = cc.g; s[2] = cc.b; dirty = order = true; }
+      } else if (m !== gr.mat) { instLeave(o); dirty = order = true; continue; }
+      const v = o.visible && m.visible && instVis(o.parent);
+      if (v !== o.__iv) { o.__iv = v; dirty = order = true; }
+      if (!v) continue;
+      if (o.__iobr) o.onBeforeRender(renderer, scene, camera, o.geometry, m, null);   // زي الركبة والكوع في الناس
+      const e = o.matrixWorld.elements, s = o.__im;
+      if (e[12] !== s[12] || e[13] !== s[13] || e[14] !== s[14] || e[0] !== s[0] || e[1] !== s[1] || e[2] !== s[2] || e[4] !== s[4] || e[5] !== s[5] || e[6] !== s[6] || e[8] !== s[8] || e[9] !== s[9] || e[10] !== s[10]) {
+        s.set(e); dirty = true;
+        // مقلوب (scale بالسالب): الوجوه تتعكس، فسيبه يترسم لوحده
+        if (e[0] * (e[5] * e[10] - e[6] * e[9]) - e[4] * (e[1] * e[10] - e[2] * e[9]) + e[8] * (e[1] * e[6] - e[2] * e[5]) < 0) { instLeave(o, true); order = true; continue; }
+      }
+    }
+    if (!dirty) continue;
+    gr.dirty = false;
+    const im = gr.mesh, arr = im.instanceMatrix.array, ca = gr.colored && order ? im.instanceColor.array : null;
+    const pa = gr.pm && order ? [gr.geo.attributes.ipalA, gr.geo.attributes.ipalB, gr.geo.attributes.ipalC] : null;
+    let n = 0;
+    _iBox.makeEmpty();
+    for (const o of mem) {
+      if (!o.__iv) continue;
+      const g = o.__ig.__ii;
+      _iT.makeScale(g.sc.x, g.sc.y, g.sc.z).setPosition(g.c.x, g.c.y, g.c.z).premultiply(o.matrixWorld);
+      _iT.toArray(arr, n * 16);
+      if (ca) { const c = o.material.color; ca[n * 3] = c.r; ca[n * 3 + 1] = c.g; ca[n * 3 + 2] = c.b; }
+      if (pa) { const P = g.pal; for (let k = 0; k < 3; k++) { const A = pa[k].array; A[n * 4] = P[k * 4]; A[n * 4 + 1] = P[k * 4 + 1]; A[n * 4 + 2] = P[k * 4 + 2]; A[n * 4 + 3] = P[k * 4 + 3]; } }
+      n++;
+      _iSph.copy(gr.base).applyMatrix4(_iT);
+      _iBox.expandByPoint(_iV.copy(_iSph.center).addScalar(_iSph.radius)); _iBox.expandByPoint(_iV.copy(_iSph.center).addScalar(-_iSph.radius));
+    }
+    // النسخ متسجلة بالنسبة لنص المجموعة (دقة أحسن، وترتيب الرسم بالبعد يفضل زي ما هو)
+    if (n) {
+      const bsph = gr.geo.boundingSphere, cx = (_iBox.min.x + _iBox.max.x) / 2, cy = (_iBox.min.y + _iBox.max.y) / 2, cz = (_iBox.min.z + _iBox.max.z) / 2;
+      for (let k = 0; k < n; k++) { arr[k * 16 + 12] -= cx; arr[k * 16 + 13] -= cy; arr[k * 16 + 14] -= cz; }
+      bsph.center.set(0, 0, 0); bsph.radius = _iBox.min.distanceTo(_iBox.max) / 2;
+      im.matrix.makeTranslation(cx, cy, cz); im.matrixWorld.copy(im.matrix);
+    }
+    im.count = n; im.visible = n > 0; im.instanceMatrix.needsUpdate = true;
+    if (ca) im.instanceColor.needsUpdate = true;
+    if (pa) pa.forEach(a => { a.needsUpdate = true; });
+  }
+  INST.stat.syncMs = INST.stat.syncMs * 0.95 + (performance.now() - t0) * 0.05;
+}
+// ترتيب الرسم زي الأصل بالظبط: المجموعة بتاخد مكان خامة أول واحد فيها (عشان الحاجات اللازقة في بعض تفضل زي ما هي)
+const _iPid = (it) => { const g = it.object.__igr; if (g) { if (g.vprog === null) { const pr = renderer.properties.get(g.rep).currentProgram; if (pr) g.vprog = pr.id; } if (g.vprog !== null) return g.vprog; } return it.program ? it.program.id : -1; };
+function instOpaqueSort(a, b) {
+  if (a.groupOrder !== b.groupOrder) return a.groupOrder - b.groupOrder;
+  if (a.renderOrder !== b.renderOrder) return a.renderOrder - b.renderOrder;
+  if (a.program !== b.program || a.object.__igr || b.object.__igr) { const pa = _iPid(a), pb = _iPid(b); if (pa !== pb) return pa - pb; }
+  const ma = a.object.__igr ? a.object.__igr.vmat : a.material.id, mb = b.object.__igr ? b.object.__igr.vmat : b.material.id;
+  if (ma !== mb) return ma - mb;
+  if (a.z !== b.z) return a.z - b.z;
+  return a.id - b.id;
+}
+// كل فريم قبل الرسم (بعد ما المصفوفات اتحسبت)
+function instTick() {
+  const want = settings.instancing !== false && instSupported() && renderer.info.render.frame > 2;
+  if (want !== INST.on) { INST.on = want; renderer.setOpaqueSort(want ? instOpaqueSort : null); if (!want) instOff(); else INST.scanT = 0; }
+  if (!INST.on) return;
+  const now = performance.now();
+  if (now >= INST.scanT) { INST.scans++; instScan(INST.scans % 20 === 0); INST.scanT = now + 1500; }
+  instSync();
+}
+// قفل التجميع: كل حاجة ترجع تترسم لوحدها زي الأول
+function instOff() {
+  for (const gr of INST.groups) {
+    for (const o of gr.mem) { if (o.layers.mask === 1 << INST.LAYER) o.layers.mask = o.__ilay; o.__inst = null; o.__iseen = false; }
+    scene.remove(gr.mesh); gr.mesh.dispose(); gr.geo.dispose(); if (gr.own) gr.mat.dispose();
+  }
+  INST.groups = []; INST.pend.clear(); INST.stat.groups = INST.stat.members = 0;
+}
+
 // ---------- الحلقة الرئيسية ----------
 let last = 0, saveTimer = 0, hudTimer = 0;
 function frame(t) {
@@ -13522,7 +13845,10 @@ function frame(t) {
   updateSky();
   updateCamera();
   rpUpdate(dt);
-  if (!(LLM.busy && panelOpen())) renderer.render(scene, camera);
+  if (!(LLM.busy && panelOpen())) {
+    scene.updateMatrixWorld(); instTick();   // التجميع بيقرا المصفوفات اللي لسه متحسبة، والرسم مش هيحسبها تاني
+    scene.autoUpdate = false; renderer.render(scene, camera); scene.autoUpdate = true;
+  }
   hudTimer += dt; if (hudTimer > 0.2) { hudTimer = 0; updateHUD(); drawMini(); updateNotice(); }
   updatePrompt();
   requestAnimationFrame(frame);
