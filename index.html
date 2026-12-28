@@ -757,32 +757,40 @@ const npcs = [], cars = [];
 // كل خامة ليها خشونة ومعدنية: الدهان والإزاز والمعدن والرخام بيعكسوا السما والشمس (وفي الأوض بيعكسوا لمبات السقف)، والمحارة والرمل والقماش مطفيين.
 // الحساب جوه نفس الشيدر بتاع الخامة العادية (من غير برامج زيادة)، وقيم كل خامة في m.pbr، والرسومات المتجمعة قيمها على النقط (aPbr).
 // x خشونة · y معدنية · z نوع · w ملمس (لحد 1 = حبيبات، من 1 لـ 2 = تجزيع خشب)
-const PBK = { std: 0, paint: 1, glass: 2, dark: 3, water: 4, win: 5 };
+const PBK = { std: 0, paint: 1, glass: 2, dark: 3, water: 4, win: 5, lacq: 6, enamel: 8 };   // paint وlacq وenamel فوقهم ورنيش (Clear coat)
 const pbv = (x, y = 0, z = 0, w = 0) => ({ x, y, z, w });
 const PBC = {
-  wall: pbv(0.9, 0, 0, 0.55), ground: pbv(0.95, 0, 0, 0.7), road: pbv(0.78, 0, 0, 0.6), tiles: pbv(0.66, 0, 0, 0.4), floor: pbv(0.12, 0, 0, 0.08), shopfl: pbv(0.17, 0, 0, 0.1), parquet: pbv(0.24, 0, 0, 0.2),
-  cloth: pbv(0.95, 0, 0, 0.35), plastic: pbv(0.46, 0, 0, 0.1), satin: pbv(0.62, 0, 0, 0.25), carton: pbv(0.86, 0, 0, 0.45), wood: pbv(0.45, 0, 0, 1.62), leaf: pbv(0.94, 0, 0, 0.9), rubber: pbv(0.72, 0, 0, 0.2),
+  wall: pbv(0.9, 0, 0, 0.55), ground: pbv(0.95, 0, 0, 0.7), road: pbv(0.78, 0, 0, 0.6), tiles: pbv(0.66, 0, 0, 0.4), floor: pbv(0.12, 0, 0, 0.08), shopfl: pbv(0.17, 0, 0, 0.1), parquet: pbv(0.24, 0, 6, 0.2),
+  cloth: pbv(0.95, 0, 0, 0.35), plastic: pbv(0.46, 0, 0, 0.1), satin: pbv(0.62, 0, 0, 0.25), carton: pbv(0.86, 0, 0, 0.45), wood: pbv(0.45, 0, 0, 1.62), lacq: pbv(0.45, 0, 6, 1.62), leaf: pbv(0.94, 0, 0, 0.9), rubber: pbv(0.72, 0, 0, 0.2),
   metal: pbv(0.36, 0.75, 0, 0.25), iron: pbv(0.5, 0.45, 0, 0.3), gold: pbv(0.24, 1, 0, 0.1), paint: pbv(0.16, 0, 1, 0), army: pbv(0.62, 0, 0, 0.5), dark: pbv(0.06, 0, 3, 0), lamp: pbv(0.14, 0, 1, 0),
-  glass: pbv(0.05, 0, 2, 0), water: pbv(0.08, 0, 4, 0), win: pbv(0.85, 0, 5, 0.45), img: pbv(0.6, 0, 0, 0.1), enamel: pbv(0.26, 0, 1, 0.05),
+  glass: pbv(0.05, 0, 2, 0), water: pbv(0.08, 0, 4, 0), win: pbv(0.85, 0, 5, 0.45), img: pbv(0.6, 0, 0, 0.1), enamel: pbv(0.26, 0, 8, 0.05),
 };
 const PBH = {   // ألوان معروف هي إيه في اللعبة
   metal: '9aa3a8 8e959b b8b8b8 b8bfc6 cfd6db 8a9096 aeb4ba 959ba1 8a949c 7d878f bdc3c7 8a8f94 888888', iron: '333 555 555555 7f878c 4a5560 5d6772 3c444d 3b3f45 5a6068 6f7a84 66717a 5c6670 4a4f55 2b2f33 55606a 6b6f75',
   gold: 'd4af37 e8c35a', wall: '2a323c 9aa0a6 d9d4c7 b8b0a0 8a7f75 9a8a7a 9a9590 7d8a8f', road: '3a3e45 55585e 8f9396', rubber: '151515 1a1a1a 1b1b1b 111 111111 222', ground: 'c9b48a d1ad70 a2946a cfae74', dark: '1e2a36 101215 0c0f13',
 };
-const _pbHex = {}; for (const [k, l] of Object.entries(PBH)) for (const h of l.split(' ')) _pbHex['#' + h] = k;
-// نوع الخامة من لونها ومكانها (gen مباني وعفش · veh عربيات ومعدات · man ناس)
+const pbNorm = h => h.length === 4 ? '#' + h[1] + h[1] + h[2] + h[2] + h[3] + h[3] : h;
+const _pbHex = {}; for (const [k, l] of Object.entries(PBH)) for (const h of l.split(' ')) _pbHex[pbNorm('#' + h)] = k;
+// نوع الخامة من لونها ومكانها (m حاجات جاهزة، خشبها مدهون · gen مباني، خشبها خام · veh عربيات ومعدات · man ناس)
 const _pbOfC = {};
 function pbOf(c, ctx = 'gen') {
   if (ctx === 'man') return PBC.cloth;
   const id = ctx + c; if (_pbOfC[id]) return _pbOfC[id];
   const C = new THREE.Color(c), mx = Math.max(C.r, C.g, C.b), mn = Math.min(C.r, C.g, C.b), s = mx ? (mx - mn) / mx : 0, h = C.getHSL({ h: 0, s: 0, l: 0 }).h * 360;
-  let k = typeof c === 'string' ? _pbHex[c.toLowerCase()] : null;
-  if (ctx === 'veh') { if (!k || k === 'wall' || k === 'road' || k === 'ground' || k === 'gold') k = h > 38 && h < 125 && s > 0.13 && mx < 0.5 ? 'army' : 'paint'; }
+  let k = typeof c === 'string' ? _pbHex[pbNorm(c.toLowerCase())] : null;
+  if (ctx === 'veh') { if (!k || Object.values(FLEET).some(f => f.color === pbNorm(c)) || k === 'wall' || k === 'road' || k === 'ground' || k === 'gold') k = h > 38 && h < 125 && s > 0.13 && mx < 0.5 ? 'army' : 'paint'; }
   else if (!k) k = h > 12 && h < 44 && s > 0.3 && s < 0.72 && mx > 0.15 && mx < 0.63 ? 'wood' : h > 85 && h < 150 && s > 0.35 && mx < 0.65 ? 'leaf' : mx > 0.78 && s < 0.2 ? 'satin' : s < 0.3 && h > 25 && h < 75 && mx > 0.3 ? 'wall' : 'plastic';
-  return (_pbOfC[id] = PBC[k]);
+  return (_pbOfC[id] = PBC[k === 'wood' && ctx === 'm' ? 'lacq' : k]);
 }
 const pb = (m, k) => { m.pbr = typeof k === 'string' ? PBC[k] : k; return m; };
 const _pbByte = p => [Math.round(p.x * 255), Math.round(p.y * 255), (p.z + 1) * 15, Math.round(p.w * 127.5)];
+// الجزء ليه لون واحد، أو ألوانه على النقط نفسها (جسم عربية فيه دهان وإزاز وبلاستيك): كل لون ياخد خامته
+function pbPart(q, ctx) {
+  const n = q.g.attributes.position.count, a = q.c == null && !q.m && q.g.attributes.color; if (!a) return [[n, q.m ? PBC[q.m] : pbOf(q.c ?? '#ffffff', ctx)]];
+  const out = [], C = new THREE.Color(); let last = null;
+  for (let i = 0; i < n; i++) { const p = pbOf('#' + C.setRGB(a.getX(i), a.getY(i), a.getZ(i)).getHexString(), ctx); if (p === last) out[out.length - 1][0]++; else { out.push([1, p]); last = p; } }
+  return out;
+}
 // قيم الخامة لكل جزء في رسمة متجمعة: list = [عدد النقط, الخامة]
 function pbAttr(geo, list) {
   let n = 0; for (const l of list) n += l[0];
@@ -793,7 +801,8 @@ function pbAttr(geo, list) {
 // إزاز الشبابيك جوه رسمة الواجهة: بنعلّم عليه في الـalpha (الخامة مش شفافة فمش بيبان، بس الشيدر بيقراه)
 const pbWin = (g, x, y, w, h) => { const f = g.fillStyle, o = g.globalCompositeOperation; g.globalCompositeOperation = 'destination-out'; g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(x, y, w, h); g.globalCompositeOperation = o; g.fillStyle = f; };
 const pbrLv = () => { const v = +settings.pbr; return v === 0 || v === 1 || v === 2 ? v : 1; };
-const PBR = { lv: null, U: null, in: 0, t: 0 };
+const pbrKey = () => pbrLv() + (settings.clearcoat !== false ? 'c' : '');
+const PBR = { lv: null, key: '', U: null, in: 0, t: 0 };
 // ملمس بيتكرر: R تجزيع خشب · G حبيبات · B بقع لمعة
 function pbTexture() {
   const N = 256, c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d'), im = g.createImageData(N, N), D = im.data;
@@ -812,12 +821,12 @@ function pbTexture() {
 function pbrInit() {
   if (PBR.U) return;
   const C = () => ({ value: new THREE.Color() });
-  PBR.U = { pbTop: C(), pbHor: C(), pbGnd: C(), pbLamp: C(), pbW: { value: new THREE.Vector4(0, 3.2, 0, 1) }, pbTex: { value: pbTexture() } };
-  PBR.lv = pbrLv();
+  PBR.U = { pbTop: C(), pbHor: C(), pbGnd: C(), pbLamp: C(), pbW: { value: new THREE.Vector4(0, 3.2, 0, 1) }, pbNight: { value: 0 }, pbTex: { value: pbTexture() } };
+  PBR.lv = pbrLv(); PBR.key = pbrKey();
   const P = THREE.Material.prototype, copy = P.copy;
   P.copy = function (s) { copy.call(this, s); if (s.pbr) this.pbr = s.pbr; return this; };
   P.onBeforeCompile = function (sh) { pbrCompile(this, sh); };
-  P.customProgramCacheKey = function () { return this.onBeforeCompile.toString() + (this.isMeshLambertMaterial ? PBR.lv : ''); };
+  P.customProgramCacheKey = function () { return this.onBeforeCompile.toString() + (this.isMeshLambertMaterial ? PBR.key : ''); };
 }
 const pbDef = m => m.pbr || (m.transparent ? (m.map ? PBC.img : PBC.glass) : m.map ? PBC.img : m.color ? pbOf('#' + m.color.getHexString()) : PBC.plastic);
 const _pbVS0 = `
@@ -825,10 +834,19 @@ attribute vec4 aPbr;
 uniform vec4 pbrM;
 varying vec3 vPbN;
 varying vec3 vPbV;
-varying vec4 vPb;`;
+varying vec4 vPb;
+#ifdef PBR_FLAKE
+varying vec3 vPbO;
+#endif`;
 const _pbVS1 = `
 	vPbN = geometry.normal; vPbV = - mvPosition.xyz;
-	vPb = aPbr.z > 0.0 ? vec4( aPbr.xy, aPbr.z * 17.0 - 1.0, aPbr.w * 2.0 ) : pbrM;`;
+	vPb = aPbr.z > 0.0 ? vec4( aPbr.xy, aPbr.z * 17.0 - 1.0, aPbr.w * 2.0 ) : pbrM;
+#ifdef PBR_FLAKE
+	vPbO = position;
+#ifdef USE_INSTANCING
+	vPbO *= vec3( length( instanceMatrix[ 0 ].xyz ), length( instanceMatrix[ 1 ].xyz ), length( instanceMatrix[ 2 ].xyz ) );
+#endif
+#endif`;
 const _pbFS0 = `
 uniform vec3 pbTop, pbHor, pbGnd, pbLamp;
 uniform vec4 pbW;
@@ -836,6 +854,10 @@ uniform sampler2D pbTex;
 varying vec3 vPbN;
 varying vec3 vPbV;
 varying vec4 vPb;
+#ifdef PBR_FLAKE
+varying vec3 vPbO;
+#endif
+uniform float pbNight;
 vec3 pbLin( vec3 c ) { return c * ( c * 0.93 + 0.07 ); }
 float pbH( float n ) { return fract( sin( n * 12.9898 ) * 43758.5453 ); }
 // اللي الخامة بتشوفه في الاتجاه ده: سما وأفق وعمارات ورصيف، أو أوضة بلمبات سقف
@@ -856,6 +878,13 @@ vec3 pbEnv( vec3 d, float r, vec3 wp ) {
 		c = mix( c, n, pbW.x );
 	}
 	return c;
+}
+// بالليل: لمبات عواميد الشارع بتبان في الورنيش وبتجري على العربية وهي ماشية
+vec3 pbStreet( vec3 d, vec3 wp ) {
+	if ( d.y < 0.05 || wp.y > 4.5 || wp.x < - 20.0 || wp.x > 230.0 || wp.z < - 4.0 || wp.z > 24.0 ) return vec3( 0.0 );
+	vec2 q = wp.xz + d.xz * ( ( 5.05 - wp.y ) / d.y );
+	vec2 a = vec2( ( abs( fract( ( q.x - 4.0 ) / 20.0 + 0.5 ) - 0.5 ) ) * 20.0, q.y - 5.7 ), b = vec2( ( abs( fract( ( q.x - 14.0 ) / 20.0 + 0.5 ) - 0.5 ) ) * 20.0, q.y - 12.3 );
+	return vec3( 1.0, 0.86, 0.6 ) * ( 1.0 / ( 1.0 + dot( a, a ) * 5.0 ) + 1.0 / ( 1.0 + dot( b, b ) * 5.0 ) ) * smoothstep( 0.05, 0.2, d.y );
 }`;
 const _pbFS1 = `
 	vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
@@ -871,7 +900,16 @@ const _pbFS1 = `
 		if ( dt > 1.0 ) { md += ( tx.r - 0.5 ) * ( dt - 1.0 ); rg += ( 0.5 - tx.r ) * 0.12; hh = tx.r * 0.0003; }
 		else { md += ( tx.g - 0.5 ) * dt * 0.42; rg += ( tx.b - 0.5 ) * dt * 0.32; hh = tx.g * dt * 0.0022 * smoothstep( 0.35, 0.7, rg ); }
 		if ( kd == 5.0 ) { float gl = smoothstep( 0.12, 0.4, 1.0 - diffuseColor.a ); diffuseColor.a = opacity; rg = mix( rg, 0.07, gl ); fd = mix( 0.04, 0.16, gl ); md = mix( md, 0.5, gl ); hh *= 1.0 - gl; }
-		else if ( kd == 1.0 ) fd = 0.06;
+		else if ( kd == 1.0 || kd == 8.0 ) fd = 0.06;
+#ifdef PBR_CC
+		// ورنيش: طبقة ملسة فوق (cc قوتها، cr خشونتها) والدهان تحتها أخشن وفيه لمعة معدنية خفيفة
+		vec3 Nc = N; float cc = kd == 1.0 || kd == 8.0 ? 1.0 : kd == 6.0 ? 0.75 : 0.0, cr = kd == 6.0 ? 0.13 : 0.045;
+		if ( cc > 0.0 ) { rg = max( rg, 0.4 ); fd = 0.04; if ( kd == 1.0 ) mt = 0.16; }
+#ifdef PBR_FLAKE
+		float fk = 0.0;
+		if ( kd == 1.0 ) fk = smoothstep( 0.5, 0.85, texture2D( pbTex, ( vPbO.xz + vPbO.y * vec2( 0.73, 0.31 ) ) * 9.0 ).g ) * smoothstep( 4.0, 1.0, length( vPbV ) );
+#endif
+#endif
 		else if ( kd == 2.0 || kd == 3.0 ) fd = 0.1;
 #if PBR_LV > 1
 #ifdef USE_MAP
@@ -901,18 +939,40 @@ const _pbFS1 = `
 			float NL = clamp( dot( N, L ), 0.0, 1.0 ), NH = clamp( dot( N, H ), 0.0, 1.0 ), LH = clamp( dot( L, H ), 0.0, 1.0 ), al = max( rg * rg, 0.012 ), a2 = al * al, d = NH * NH * ( a2 - 1.0 ) + 1.00001;
 			vec3 su = directionalLights[ 0 ].color * NL * pbSh * f0 * min( a2 / ( d * d * max( 0.1, LH * LH ) * ( al * 4.0 + 2.0 ) ), 60.0 );
 			sp += su * smoothstep( PBR_CUT, PBR_CUT - 0.12, rg );
+#ifdef PBR_CC
+			if ( kd == 3.0 && pbNight > 0.0 && pbW.x < 1.0 ) sp += pbStreet( Rw, wp ) * pbNight * 0.8;
+#endif
 			if ( kd == 2.0 ) {
 				float a = clamp( diffuseColor.a + max( sp.r, max( sp.g, sp.b ) ) * 0.8, 0.0, 1.0 );
 				outgoingLight = ( outgoingLight * diffuseColor.a + sp ) / max( a, 0.02 ); diffuseColor.a = a;
 			} else outgoingLight += sp;
 		}
+#ifdef PBR_CC
+		if ( cc > 0.0 ) {
+			vec3 L = directionalLights[ 0 ].direction, H = normalize( L + V ), Rc = ( vec4( reflect( - V, Nc ), 0.0 ) * viewMatrix ).xyz;
+			float nv = 1.0 - abs( dot( Nc, V ) ), n2 = nv * nv, F = ( kd == 6.0 ? 0.05 + 0.95 * n2 * n2 * nv : 0.07 + 0.93 * n2 * n2 * nv ) * cc;
+#ifdef PBR_FLAKE
+			outgoingLight += alb * directionalLights[ 0 ].color * pbSh * fk * pow( max( dot( Nc, H ), 0.0 ), 8.0 ) * 0.9;
+#endif
+			float NH = clamp( dot( Nc, H ), 0.0, 1.0 ), LH = clamp( dot( L, H ), 0.0, 1.0 ), al = max( cr * cr, 0.008 ), a2 = al * al, d = NH * NH * ( a2 - 1.0 ) + 1.00001;
+			vec3 co = pbEnv( Rc, cr, wp );
+			if ( pbW.x < 1.0 ) {   // سحاب في الورنيش + خط الأفق المنوّر + لمبات الشارع بالليل
+				float up = max( Rc.y, 0.0 );
+				co = mix( co, vec3( dot( pbHor, vec3( 0.4 ) ) + 0.12 ) * ( 1.0 - 0.8 * pbNight ), smoothstep( 0.42, 0.72, texture2D( pbTex, Rc.xz / ( up + 0.35 ) * 0.22 + pbW.z * 0.0004 ).b ) * smoothstep( 0.12, 0.45, up ) * 0.7 * ( 1.0 - pbW.x ) );
+				co += pbHor * 0.9 * ( 1.0 - pbW.x ) * smoothstep( 0.14, 0.0, abs( Rc.y - 0.3 ) );
+				if ( pbNight > 0.0 ) co += pbStreet( Rc, wp ) * pbNight * 6.0;
+			}
+			outgoingLight = outgoingLight * ( 1.0 - F ) + co * F * 1.15 * mix( 0.75, 1.0, pbSh ) + directionalLights[ 0 ].color * clamp( dot( Nc, L ) * 4.0, 0.0, 1.0 ) * pbSh * cc * 0.05 * min( a2 / ( d * d * max( 0.1, LH * LH ) * ( al * 4.0 + 2.0 ) ), 160.0 );
+		}
+#endif
 	}
 	outgoingLight = outgoingLight * pbW.w + totalEmissiveRadiance;`;
 function pbrCompile(m, sh) {
   if (!m.isMeshLambertMaterial || !PBR.U || !PBR.lv) return;
   Object.assign(sh.uniforms, PBR.U); sh.uniforms.pbrM = { value: pbDef(m) };
-  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>' + _pbVS0).replace('#include <lights_lambert_vertex>', '#include <lights_lambert_vertex>' + _pbVS1);
-  sh.fragmentShader = sh.fragmentShader.replace('#include <shadowmask_pars_fragment>', '#include <shadowmask_pars_fragment>\n#define PBR_LV ' + PBR.lv + '\n#define PBR_CUT ' + (PBR.lv > 1 ? '0.93' : '0.64') + _pbFS0)
+  const cc = PBR.key.length > 1, fl = cc && PBR.lv > 1 ? '\n#define PBR_FLAKE' : '';
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>' + fl + _pbVS0).replace('#include <lights_lambert_vertex>', '#include <lights_lambert_vertex>' + _pbVS1);
+  sh.fragmentShader = sh.fragmentShader.replace('#include <shadowmask_pars_fragment>', '#include <shadowmask_pars_fragment>\n#define PBR_LV ' + PBR.lv + '\n#define PBR_CUT ' + (PBR.lv > 1 ? '0.93' : '0.64') + (cc ? '\n#define PBR_CC' : '') + fl + _pbFS0)
     .replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'vec4 diffuseColor = vec4( pbLin( diffuse ), opacity );\n\tfloat pbSh = getShadowMask();')
     .replace('#include <color_fragment>', '#ifdef USE_COLOR\n\tdiffuseColor.rgb *= pbLin( vColor );\n#endif')
     .replace('* getShadowMask()', '* pbSh')
@@ -927,11 +987,11 @@ function pbrTick() {
   if (skyTmp) { U.pbHor.value.copy(skyTmp).convertSRGBToLinear().multiplyScalar(0.62); U.pbTop.value.copy(skyTop).convertSRGBToLinear().multiplyScalar(0.62); }
   const nt = room ? 0 : 1 - day;   // بالليل: نور العواميد الدافي هو اللي بينعكس
   U.pbGnd.value.setRGB(0.17 - 0.03 * nt, 0.155 - 0.05 * nt, 0.135 - 0.075 * nt); U.pbHor.value.r += 0.05 * nt; U.pbHor.value.g += 0.04 * nt; U.pbHor.value.b += 0.03 * nt;
-  U.pbLamp.value.setRGB(1, 0.95, 0.86);
+  U.pbLamp.value.setRGB(1, 0.95, 0.86); U.pbNight.value = nt;
   U.pbW.value.set(PBR.in, camera.position.y + 1.5, now * 0.0016 % 6283.18, 1.12 + 0.45 * nt);
 }
 function pbrRefresh() {
-  const l = pbrLv(); if (!PBR.U || l === PBR.lv) return; PBR.lv = l;
+  const l = pbrLv(), key = pbrKey(); if (!PBR.U || key === PBR.key) return; PBR.lv = l; PBR.key = key;
   const t = PBR.U.pbTex.value; t.anisotropy = l > 1 ? 4 : 1; t.needsUpdate = true;
   const seen = new Set(), up = m => { if (m && m.isMeshLambertMaterial && !seen.has(m)) { seen.add(m); m.needsUpdate = true; } };
   const roots = [scene]; if (typeof cnVis !== 'undefined' && cnVis.group && !cnVis.group.parent) roots.push(cnVis.group);
@@ -941,7 +1001,7 @@ function pbrRefresh() {
 const matCache = {};
 const matCache2 = {};
 const MW = (c, k = 'wall') => matCache2[k + c] || (matCache2[k + c] = pb(new THREE.MeshLambertMaterial({ color: c }), k));   // حيطان (أو نوع معين) بنفس اللون
-const M = c => matCache[c] || (matCache[c] = pb(new THREE.MeshLambertMaterial({ color: c }), pbOf(c)));
+const M = c => matCache[c] || (matCache[c] = pb(new THREE.MeshLambertMaterial({ color: c }), pbOf(c, 'm')));
 function add(mesh, x, y, z, cast = true, recv = true) {
   mesh.position.set(x, y, z); mesh.castShadow = cast; mesh.receiveShadow = recv; scene.add(mesh); return mesh;
 }
@@ -1286,7 +1346,7 @@ function buildLamp(l) {
 }
 function buildTree(t) {
   const n = Math.round(Math.abs(t.x));
-  add(ssTrunk(t.s, M('#6b4a2b')), t.x, 1.2 * t.s, t.z);
+  add(ssTrunk(t.s, MW('#6b4a2b', 'wood')), t.x, 1.2 * t.s, t.z);
   const c = add(ssCrown(1.7 * t.s, n, pb(new THREE.MeshLambertMaterial({ color: '#3f7a3a' }), 'leaf')), t.x, 3.3 * t.s, t.z);
   c.scale.y = 0.9;
   add(ssCrown(1.1 * t.s, n + 1, pb(new THREE.MeshLambertMaterial({ color: '#4f9447' }), 'leaf')), t.x - 0.5, 4.1 * t.s, t.z + 0.4);
@@ -2473,7 +2533,7 @@ function forSalePanel(p) {
 // ---------- الإعدادات ----------
 const SETTINGS_KEY = 'life-street-settings-v1';
 const settings = Object.assign(
-  { quality: isTouch ? 'medium' : 'high', sens: 1, joySide: 'left', minimap: true, timeSpeed: 2, realPeople: 'mid', instancing: true, subdiv: isTouch ? 1 : 2, bevel: isTouch ? 1 : 2, pbr: isTouch ? 1 : 2 },
+  { quality: isTouch ? 'medium' : 'high', sens: 1, joySide: 'left', minimap: true, timeSpeed: 2, realPeople: 'mid', instancing: true, subdiv: isTouch ? 1 : 2, bevel: isTouch ? 1 : 2, pbr: isTouch ? 1 : 2, clearcoat: true },
   (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch (e) { return {}; } })()
 );
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {} }
@@ -2496,7 +2556,7 @@ function applySettings() {
   ssRefresh(); bvRefresh(); pbrRefresh();
   rpKick();
 }
-const GAME_VER = 90;   // رقم النسخة: بيظهر في الإعدادات وبيقولك لما اللعبة تتحدّث
+const GAME_VER = 91;   // رقم النسخة: بيظهر في الإعدادات وبيقولك لما اللعبة تتحدّث
 function openSettings() {
   if (panelOpen()) return;
   openPanel('الإعدادات', `ظبط اللعبة على جهازك · النسخة ${GAME_VER}`, body => {
@@ -2510,6 +2570,7 @@ function openSettings() {
       <div class="setting"><b>تنعيم المجسمات (Subdivision Surface)</b><small>العربيات والموتوسيكلات والمعدات والدبابات والطيارات والشجر والعفش بيبقوا ملفوفين وناعمين بدل المكعبات. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('subdiv', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
       <div class="setting"><b>شطف الحروف (Bevel)</b><small>حروف المباني والرفوف والكراتين والمكاتب والأبواب مشطوفة شطفة صغيرة بتمسك النور بدل الحروف الحادة. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('bevel', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
       <div class="setting"><b>خامات واقعية (PBR)</b><small>الدهان والإزاز والمعدن والرخام بيلمعوا ويعكسوا السما واللمبات، والخشب والمحارة والأسفلت ليهم ملمس. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('pbr', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
+      <div class="setting"><b>ورنيش الدهان (Clear Coat)</b><small>طبقة ورنيش شفافة فوق دهان العربيات والخشب المدهون، بتعكس السما وعواميد النور بالليل. بتشتغل لما «خامات واقعية» تكون شغالة.</small>${seg('clearcoat', [['true', 'شغال'], ['false', 'مقفول']])}</div>
       <div class="setting"><b>سرعة الوقت</b><small>كل ثانية حقيقية بكام دقيقة في اللعبة.</small>${seg('timeSpeed', [[1, 'بطيء'], [2, 'عادي'], [4, 'سريع']])}</div>
       <div class="setting"><b>الخريطة الصغيرة</b>${seg('minimap', [['true', 'ظاهرة'], ['false', 'مخفية']])}</div>
       ${mindSettingsHTML()}
@@ -6527,7 +6588,7 @@ function buildMarket(p) {
   // المخزن: بالتات وكراتين
   for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) {
     const x = 127.2 + i * 1.5, z = -10.2 + j * 1.0;
-    add(boxMesh(1.2, 0.12, 0.9, M('#8a6a44')), x, 0.23, z);
+    add(boxMesh(1.2, 0.12, 0.9, MW('#8a6a44', 'wood')), x, 0.23, z);
     for (let h = 0; h < 3; h++) add(boxMesh(1.0, 0.4, 0.75, M(['#b98a52', '#a07444', '#c79a62'][(i + j + h) % 3])), x, 0.5 + h * 0.42, z);
     SHOP_WALLS.push({ x0: x - 0.6, x1: x + 0.6, z0: z - 0.45, z1: z + 0.45 });
   }
@@ -8132,7 +8193,7 @@ function mergeGeos(parts, ctx) {
     off += P.count;
   }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setIndex(idx); pbAttr(geo, parts.map(q => [q.g.attributes.position.count, q.m ? PBC[q.m] : pbOf(q.c ?? '#ffffff', ctx)])); bvMerge(geo, parts.map(q => q.g), off); for (const { g } of parts) g.dispose();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setIndex(idx); pbAttr(geo, parts.flatMap(q => pbPart(q, ctx))); bvMerge(geo, parts.map(q => q.g), off); for (const { g } of parts) g.dispose();
   FLEET_MAT = FLEET_MAT || new THREE.MeshLambertMaterial({ vertexColors: true });
   const m = new THREE.Mesh(geo, FLEET_MAT); m.castShadow = true; return m;
 }
