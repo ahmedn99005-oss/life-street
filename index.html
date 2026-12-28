@@ -758,7 +758,7 @@ const M = c => matCache[c] || (matCache[c] = new THREE.MeshLambertMaterial({ col
 function add(mesh, x, y, z, cast = true, recv = true) {
   mesh.position.set(x, y, z); mesh.castShadow = cast; mesh.receiveShadow = recv; scene.add(mesh); return mesh;
 }
-const boxMesh = (w, h, d, mat) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+const boxMesh = (w, h, d, mat) => new THREE.Mesh(bvBox(w, h, d, mat), mat);
 function canvasTex(w, h, draw, repeat) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   draw(c.getContext('2d'), w, h);
@@ -1052,7 +1052,7 @@ function buildPlace(p) {
   nightMats.push({ m: front, k: 1 });
   p.front = front;
   const wall = M(p.wall);
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(p.w, p.h, depth), [wall, wall, M(p.trim), wall, front, wall]);
+  const mats = [wall, wall, M(p.trim), wall, front, wall], mesh = new THREE.Mesh(bvBox(p.w, p.h, depth, mats), mats);
   add(mesh, p.x + p.w / 2, p.h / 2, -depth / 2);
   add(boxMesh(p.w + 0.4, 0.4, 0.5, M(p.trim)), p.x + p.w / 2, p.h - 0.2, 0.15); // كورنيش
   add(boxMesh(1.9, 0.12, 0.7, M('#8f8a80')), doorX(p), 0.22, 0.35, false);       // سلمة الباب
@@ -2285,7 +2285,7 @@ function forSalePanel(p) {
 // ---------- الإعدادات ----------
 const SETTINGS_KEY = 'life-street-settings-v1';
 const settings = Object.assign(
-  { quality: isTouch ? 'medium' : 'high', sens: 1, joySide: 'left', minimap: true, timeSpeed: 2, realPeople: 'mid', instancing: true, subdiv: isTouch ? 1 : 2 },
+  { quality: isTouch ? 'medium' : 'high', sens: 1, joySide: 'left', minimap: true, timeSpeed: 2, realPeople: 'mid', instancing: true, subdiv: isTouch ? 1 : 2, bevel: isTouch ? 1 : 2 },
   (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch (e) { return {}; } })()
 );
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {} }
@@ -2305,10 +2305,10 @@ function applySettings() {
     scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => { m.needsUpdate = true; }); });
   }
   resize();
-  ssRefresh();
+  ssRefresh(); bvRefresh();
   rpKick();
 }
-const GAME_VER = 88;   // رقم النسخة: بيظهر في الإعدادات وبيقولك لما اللعبة تتحدّث
+const GAME_VER = 89;   // رقم النسخة: بيظهر في الإعدادات وبيقولك لما اللعبة تتحدّث
 function openSettings() {
   if (panelOpen()) return;
   openPanel('الإعدادات', `ظبط اللعبة على جهازك · النسخة ${GAME_VER}`, body => {
@@ -2320,6 +2320,7 @@ function openSettings() {
       <div class="setting"><b>مكان الجويستيك</b><small>الإيد اللي بتمشي بيها على الموبايل. زراير «ادخل» و«اركب» بتروح الناحية التانية.</small>${seg('joySide', [['left', 'شمال'], ['right', 'يمين']])}</div>
       <div class="setting"><b>تجميع الرسم (Instancing)</b><small>الحاجات المتكررة (الناس، الصناديق، الكراتين، الأعمدة، الشجر…) بتترسم مع بعض مرة واحدة بدل مئات المرات، فاللعبة تبقى أخف وأسرع والشكل هو هو. لو شفت حاجة غريبة في الرسم اقفله.${INST.on ? ` شغال دلوقتي: ${INST.stat.members} حاجة في ${INST.stat.groups} مجموعة.` : ''}</small>${seg('instancing', [['true', 'شغال'], ['false', 'مقفول']])}</div>
       <div class="setting"><b>تنعيم المجسمات (Subdivision Surface)</b><small>العربيات والموتوسيكلات والمعدات والدبابات والطيارات والشجر والعفش بيبقوا ملفوفين وناعمين بدل المكعبات. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('subdiv', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
+      <div class="setting"><b>شطف الحروف (Bevel)</b><small>حروف المباني والرفوف والكراتين والمكاتب والأبواب مشطوفة شطفة صغيرة بتمسك النور بدل الحروف الحادة. لو الموبايل تقل اختار «عادي» أو «مقفول».</small>${seg('bevel', [[2, 'عالي'], [1, 'عادي'], [0, 'مقفول']])}</div>
       <div class="setting"><b>سرعة الوقت</b><small>كل ثانية حقيقية بكام دقيقة في اللعبة.</small>${seg('timeSpeed', [[1, 'بطيء'], [2, 'عادي'], [4, 'سريع']])}</div>
       <div class="setting"><b>الخريطة الصغيرة</b>${seg('minimap', [['true', 'ظاهرة'], ['false', 'مخفية']])}</div>
       ${mindSettingsHTML()}
@@ -2755,7 +2756,7 @@ function makeCrate() {
     g.fillStyle = '#d9822b'; g.fillRect(0, 0, w, h); g.strokeStyle = '#8a4f14'; g.lineWidth = 8; g.strokeRect(4, 4, w - 8, h - 8);
     g.fillStyle = '#fff'; g.font = '34px Lalezar, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.direction = 'rtl'; g.fillText('صندوق', w / 2, h / 2 + 3);
   });
-  const m = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.4, 0.42), new THREE.MeshLambertMaterial({ map: crateTex }));
+  const m = boxMesh(0.46, 0.4, 0.42, new THREE.MeshLambertMaterial({ map: crateTex }));
   m.castShadow = true; return m;
 }
 function makeWheel(r, tube, z) {
@@ -2962,14 +2963,13 @@ let truckMesh = null, sayedMesh = null, movingIn = null, carryMesh = null;
 const workers = [], stackMeshes = [];
 const truck = { active: false, x: 0, z: 0 };
 
-let cartonMat, cartonGeo;
+let cartonMat;
 function makeCarton() {
   cartonMat = cartonMat || new THREE.MeshLambertMaterial({ map: canvasTex(64, 64, (g, w, h) => {
     g.fillStyle = '#b98a52'; g.fillRect(0, 0, w, h); g.fillStyle = '#d9b27a'; g.fillRect(w * 0.42, 0, w * 0.16, h);
     g.strokeStyle = '#8a6236'; g.lineWidth = 3; g.strokeRect(1, 1, w - 2, h - 2);
   }) });
-  cartonGeo = cartonGeo || new THREE.BoxGeometry(0.5, 0.36, 0.4);
-  const m = new THREE.Mesh(cartonGeo, cartonMat); m.castShadow = true; return m;
+  const m = new THREE.Mesh(bvSharedBox('carton', 0.5, 0.36, 0.4, cartonMat), cartonMat); m.castShadow = true; return m;
 }
 // العربية قدامها ناحية +x زي باقي العربيات
 function makeTruck(lines = [['توريدات', 150, .36, '#c0392b'], ['مشروبات وحلويات · لكشك عم سيد', 64, .72]]) {
@@ -4007,8 +4007,7 @@ function prodMat(id) {
     g.strokeStyle = '#8a6236'; g.lineWidth = 3; g.strokeRect(1, 1, w - 2, h - 2);
   }) }));
 }
-let prodGeo;
-const prodBox = id => { prodGeo = prodGeo || new THREE.BoxGeometry(0.5, 0.32, 0.4); const m = new THREE.Mesh(prodGeo, prodMat(id)); m.castShadow = true; return m; };
+const prodBox = id => { const pm = prodMat(id), m = new THREE.Mesh(bvSharedBox('prod', 0.5, 0.32, 0.4, pm), pm); m.castShadow = true; return m; };
 const whCount = () => Object.keys(PRODUCTS).reduce((s, id) => s + cartonsOf(id, state.warehouse[id]), 0);
 
 // ---------- المخزن (بين المحل وشركة التوظيف، بابه من جوه المحل) ----------
@@ -4280,7 +4279,7 @@ function unloadCargo() {
 const cargoMeshes = [];
 function updateCargoVisual() {
   if (!cargoMeshes.length && camera) for (let i = 0; i < HANDS_CAP; i++) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.32, 0.4), prodMat('nb56'));
+    const m = prodBox('nb56'); m.castShadow = false;
     m.scale.setScalar(0.75); m.position.set(0.32, -0.52 + i * 0.25, -0.8); m.visible = false; camera.add(m); cargoMeshes.push(m);
   }
   const list = state.cargo.hands;
@@ -7128,8 +7127,7 @@ function cnBox(w, h, d, kind, roof = '#3c444d') {
   for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) { const i = f * 4 + k; uv.setXY(i, uv.getX(i) * faces[f][0] / 6, uv.getY(i) * faces[f][1] / 4); }
   const side = new THREE.MeshLambertMaterial({ map: T[0], emissive: 0xffffff, emissiveMap: T[1], emissiveIntensity: 0 });
   nightMats.push({ m: side, k: 0.9 });
-  geo.clearGroups();   // مادة واحدة = رسمة واحدة بدل 6 (أخف على الموبايل)
-  return new THREE.Mesh(geo, side);
+  return new THREE.Mesh(bvBox(w, h, d, side, uv.array), side);
 }
 const cA = (m, x, y, z, cast = true) => { m.position.set(CX + x, y, CZ + z); m.castShadow = cast; m.receiveShadow = true; cnVis.group.add(m); return m; };
 function cnSign(text, sub, x, y, z, w = 6, bg = '#c0392b', fg = '#fff', rotY = Math.PI) {
@@ -7247,16 +7245,16 @@ function buildChina() {
 }
 // بيدمج صناديق كتير في رسمة واحدة بألوانها (حاويات وأعمدة وعلامات)
 function mergeBoxes(list) {
-  const pos = [], nor = [], col = [], idx = []; let off = 0;
+  const pos = [], nor = [], col = [], idx = [], gs = []; let off = 0;
   for (const b of list) {
-    const g = new THREE.BoxGeometry(b.w, b.h, b.d); if (b.ry) g.rotateY(b.ry); g.translate(b.x, b.y, b.z);
+    const g = new THREE.BoxGeometry(b.w, b.h, b.d), fx = q => { if (b.ry) q.rotateY(b.ry); q.translate(b.x, b.y, b.z); }; bvPart(g, b.w, b.h, b.d, fx); fx(g); gs.push(g);
     const c = new THREE.Color(b.color), P = g.attributes.position, N = g.attributes.normal, I = g.index;
     for (let i = 0; i < P.count; i++) { pos.push(P.getX(i), P.getY(i), P.getZ(i)); nor.push(N.getX(i), N.getY(i), N.getZ(i)); col.push(c.r, c.g, c.b); }
     for (let i = 0; i < I.count; i++) idx.push(I.getX(i) + off);
-    off += P.count; g.dispose();
+    off += P.count;
   }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setIndex(idx);
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setIndex(idx); bvMerge(geo, gs, off); for (const g of gs) g.dispose();
   return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
 }
 // ناس الشارع: نسخة خفيفة (7 أجزاء بس) عشان الزحمة ماتتقلش على الموبايل
@@ -7931,7 +7929,7 @@ const FLEET_COLORS = ['#ecf0f1', '#111111', '#7f8c8d', '#c0392b', '#1f5fa8', '#1
 const vdef = k => VEHICLES[k] || (state.vehicles[k] && FLEET[state.vehicles[k].model]) || VEHICLES.moto;
 const isFleet = k => !!(state.vehicles[k] && state.vehicles[k].model);
 // قطع الشكل: كله بيتجمع في رسمة واحدة لكل عربية (لون في كل نقطة) عشان الموبايل
-const pB = (w, h, d, x, y, z, c, rx = 0) => { if (SSL) return ssPartB(w, h, d, x, y, z, c, rx); const g = new THREE.BoxGeometry(w, h, d); if (rx) g.rotateX(rx); g.translate(x, y, z); return { g, c }; };
+const pB = (w, h, d, x, y, z, c, rx = 0) => { if (SSL) return ssPartB(w, h, d, x, y, z, c, rx); const g = new THREE.BoxGeometry(w, h, d), fx = q => { if (rx) q.rotateX(rx); q.translate(x, y, z); }; bvPart(g, w, h, d, fx); fx(g); return { g, c }; };
 const pC = (r, len, x, y, z, c, axis = 'x', seg = 14) => { if (SSL) return ssPartC(r, len, x, y, z, c, axis, seg); const g = new THREE.CylinderGeometry(r, r, len, seg); if (axis === 'x') g.rotateZ(Math.PI / 2); else if (axis === 'z') g.rotateX(Math.PI / 2); g.translate(x, y, z); return { g, c }; };
 // إزاز بيتشاف من برا بس (من جوه الكابينة بتشوف من خلاله)
 const pP = (w, h, x, y, z, c, ry) => { const g = new THREE.PlaneGeometry(w, h); g.rotateY(ry); g.translate(x, y, z); return { g, c }; };
@@ -7942,10 +7940,10 @@ function mergeGeos(parts) {
     const C = new THREE.Color(c ?? '#ffffff'), P = g.attributes.position, N = g.attributes.normal, CA = c == null ? g.attributes.color : null;   // c فاضي = خد ألوان النقط اللي في الرسمة
     for (let i = 0; i < P.count; i++) { pos.push(P.getX(i), P.getY(i), P.getZ(i)); nor.push(N.getX(i), N.getY(i), N.getZ(i)); if (CA) col.push(CA.getX(i), CA.getY(i), CA.getZ(i)); else col.push(C.r, C.g, C.b); }
     if (g.index) for (let i = 0; i < g.index.count; i++) idx.push(g.index.getX(i) + off); else for (let i = 0; i < P.count; i++) idx.push(i + off);
-    off += P.count; g.dispose();
+    off += P.count;
   }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setIndex(idx);
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setIndex(idx); bvMerge(geo, parts.map(q => q.g), off); for (const { g } of parts) g.dispose();
   FLEET_MAT = FLEET_MAT || new THREE.MeshLambertMaterial({ vertexColors: true });
   const m = new THREE.Mesh(geo, FLEET_MAT); m.castShadow = true; return m;
 }
@@ -8002,7 +8000,7 @@ function makeFleetMesh(model, color) {
   return m;
 }
 // المقاسات من الشكل الأساسي دايمًا (التصادم والركنة مابيتغيروش مع التنعيم)
-function fleetDims(model) { if (!fleetDimsCache[model]) { const g = partsGeo(FLEET_BODY[model](FLEET[model].color)); g.computeBoundingBox(); const bb = g.boundingBox; fleetDimsCache[model] = { W: bb.max.x - bb.min.x, zf: bb.min.z, zr: bb.max.z }; g.dispose(); } return fleetDimsCache[model]; }
+function fleetDims(model) { if (!fleetDimsCache[model]) { const g = bvOff(() => partsGeo(FLEET_BODY[model](FLEET[model].color))); g.computeBoundingBox(); const bb = g.boundingBox; fleetDimsCache[model] = { W: bb.max.x - bb.min.x, zf: bb.min.z, zr: bb.max.z }; g.dispose(); } return fleetDimsCache[model]; }
 // دواير التصادم على طول العربية
 function vehCircles(v) {
   if (!v.model) return [{ x: v.x, z: v.z, r: 0.55 }];
@@ -9051,7 +9049,8 @@ function conRefresh(n) {
   for (const [ids, c] of [[['sandC', 'sandF'], '#c29550'], [['fill'], '#d8b67a'], [['gravel1', 'gravel2'], '#6e6a63']]) { const q = ids.reduce((a, k) => a + (st[k] || 0), 0); if (q > 0.05) cone(q, c); }
   pal(Math.min(15, Math.ceil(availAlt(st, 'brick') / 2)), '#b5523b', 0.9, cx + 6.2, Zd(0.75));
   } else conLandscape({ n, b, f, fz, cx, cz0, p, P, W, g, solid });
-  // المبنى
+  // المبنى (هيكله حتت لازقة في بعض: من غير شطفة عشان الوصلات ماتبانش)
+  const bv0 = BVP; BVP = 0;
   if (p) {
     const T = BTYPES[p.type], fh = T.fh, ex = stP(p, 'excav'), fo = stP(p, 'found'), br = stP(p, 'bricks'), pl = stP(p, 'plaster'), fi = stP(p, 'finish');
     const conc = '#a4a9ab', brick = '#a8553f', plas = '#d8cfc0', fin = T.color, finN = FINISH[p.fin].n, doneWall = finN >= 6 ? fin : finN >= 5 ? plas : brick, Hg = 0.8 + fh, rects = bldRects(p);
@@ -9097,7 +9096,7 @@ function conRefresh(n) {
         const yt = 0.8 + p.F * fh;
         P.push(pB(R.w, 1, 0.2, R.x, yt + 0.5, R.z - hd, fin), pB(R.w, 1, 0.2, R.x, yt + 0.5, R.z + hd, fin), pB(0.2, 1, R.d, R.x - hw, yt + 0.5, R.z, fin), pB(0.2, 1, R.d, R.x + hw, yt + 0.5, R.z, fin));
         for (let k = 0; k < 3; k++) P.push(pB(1.2, 1.2, 1.2, R.x - hw + 3 + k * 1.6, yt + 0.6, R.z, '#ecf0f1'));
-        if (R === rects[0]) { const sw = Math.min(R.w * 0.55, 14); g.add(nameSign(bName(p), '', sw, R.x, p.F > 1 ? Hg + Math.max(1.1, sw * 0.2) / 2 + 0.3 : Hg - 0.8, R.z + f * (hd + 0.2), f > 0 ? 0 : Math.PI, '#1c2632')); }
+        if (R === rects[0]) { const sw = Math.min(R.w * 0.55, 14); g.add(nameSign(bName(p), '', sw, R.x, p.F > 1 ? Hg + Math.max(1.1, sw * 0.2) / 2 + 0.3 : Hg - 0.8, R.z + f * (hd + 0.24), f > 0 ? 0 : Math.PI, '#1c2632')); }
       }
       // ونش برجي للأدوار العالية
       if (p.F >= 5 && p.started && !p.done && fo >= 1 && br < 1) {
@@ -9124,6 +9123,7 @@ function conRefresh(n) {
       }
     }
   }
+  BVP = bv0;
   if (!CON_WIN_MAT) { CON_WIN_MAT = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0xffd9a0, emissiveIntensity: 0 }); nightMats.push({ m: CON_WIN_MAT, k: 0.5 }); }
   if (P.length) { const m = mergeGeos(P); m.receiveShadow = true; g.add(m); }
   if (W.length) { const m = mergeGeos(W); m.material = CON_WIN_MAT; g.add(m); }
@@ -13481,6 +13481,119 @@ function migrate(s) {
   return s;
 }
 
+// ================= Bevel: حروف المكعبات مشطوفة =================
+// أي مكعب (رفوف، كراتين، كاونترات، أبواب، مباني، كونتينرات…) حروفه بتتشطف شطفة صغيرة بتمسك النور بدل ما تبقى حادة زي السكينة.
+//  - عادي: نفس عدد نقط المكعب (24) والشطفة بين الوشوش بتتلوّن بالتدريج، فمش بتتقّل على الموبايل
+//  - عالي: شطفة ملفوفة (كل وش شبكة 4×4)
+// المكعبات المتجمعة (Instancing) شطفتها بتتحسب في كارت الشاشة من مقاس كل نسخة، فبتفضل تترسم مع بعض مهما اختلفت مقاساتها.
+const bvLv = () => { const v = +settings.bevel; return v === 0 || v === 1 || v === 2 ? v : 1; };
+let bvApplied = null, BVP = 1;   // BVP = 0 جوه بُنا المجسمات القديمة (عشان «مقفول» في التنعيم يفضل الشكل القديم بالظبط)
+const bvOff = fn => { const o = BVP; BVP = 0; try { return fn(); } finally { BVP = o; } };
+function bvR(w, h, d) { const a = Math.min(w, h, d), b = w + h + d - a - Math.max(w, h, d); return Math.min(a * 0.25, 0.01 + 0.02 * b, 0.08); }
+// مش بنشطف: الحاجات الرفيعة أوي، والحيطان والأرضيات (بتتلزق في بعض، والشطفة هتعمل خطوط بينها)
+function bvOk(w, h, d) { const a = Math.min(w, h, d), b = w + h + d - a - Math.max(w, h, d); return a >= 0.03 && !(a < 0.75 && b > 1.9); }
+// الأشكال: O مكعب عادي · A شطفة بـ24 نقطة · C زيها بس للصور (الصورة ماتتمطش على الشطفة) · B شطفة ملفوفة
+const _bvT = {};
+function bvTopo(k) {
+  if (_bvT[k]) return _bvT[k];
+  const b = new THREE.BoxGeometry(1, 1, 1), P = b.attributes.position.array, N = b.attributes.normal.array, I = b.index.array, s = Math.sign;
+  const c = [], ins = [], nor = [], src = [], F = [[], [], [], [], [], []];   // F: مثلثات كل وش (عشان كل وش يبقى له خامته)
+  const vtx = (i, n, r) => { c.push(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]); nor.push(...n); ins.push(...r); return src.push(i) - 1; };
+  const at = (v, r = 0.1) => [0, 1, 2].map(x => c[v * 3 + x] + ins[v * 3 + x] * r);
+  const tri = (f, x, y, z) => {   // نتأكد إن الوش لبرا
+    const p = at(x), q = at(y), t = at(z), u = q.map((v, i) => v - p[i]), w = t.map((v, i) => v - p[i]), n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    F[f].push(...(n[0] * (p[0] + q[0] + t[0]) + n[1] * (p[1] + q[1] + t[1]) + n[2] * (p[2] + q[2] + t[2]) >= 0 ? [x, y, z] : [x, z, y]));
+  };
+  const nOf = i => [N[i * 3], N[i * 3 + 1], N[i * 3 + 2]], ax = f => f >> 1;
+  if (k === 'O') { for (let i = 0; i < 24; i++) vtx(i, nOf(i), [0, 0, 0]); for (let i = 0; i < 36; i++) F[(I[i] / 4) | 0].push(I[i]); }
+  else if (k === 'B') {
+    const q = 1 - Math.SQRT1_2, t = 1 - 1 / Math.sqrt(3);
+    for (let f = 0; f < 6; f++) {
+      const n = ax(f), u = (n + 1) % 3, v = (n + 2) % 3, sg = f % 2 ? -1 : 1, G = [];
+      for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+        const su = x < 2 ? -1 : 1, sv = y < 2 ? -1 : 1, ou = x === 0 || x === 3, ov = y === 0 || y === 3, i = [0, 1, 2, 3].map(j => f * 4 + j).find(j => s(P[j * 3 + u]) === su && s(P[j * 3 + v]) === sv);
+        const N3 = [0, 0, 0], R = [0, 0, 0], e = ou && ov ? t : q; N3[n] = sg; if (ou) N3[u] = su; if (ov) N3[v] = sv; const l = Math.hypot(...N3);
+        R[n] = ou || ov ? -sg * e : 0; R[u] = -su * (ou ? e : 1); R[v] = -sv * (ov ? e : 1); G.push(vtx(i, N3.map(z => z / l), R));
+      }
+      for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) { const a = y * 4 + x; if ((x + y) % 2 && x !== 1 && y !== 1) { tri(f, G[a], G[a + 1], G[a + 4]); tri(f, G[a + 1], G[a + 5], G[a + 4]); } else { tri(f, G[a], G[a + 1], G[a + 5]); tri(f, G[a], G[a + 5], G[a + 4]); } }
+    }
+  } else {
+    for (let i = 0; i < 24; i++) { const n = ax((i / 4) | 0), r = [0, 1, 2].map(x => x === n ? 0 : -s(P[i * 3 + x])); vtx(i, nOf(i), r); }
+    for (let i = 0; i < 36; i++) F[(I[i] / 4) | 0].push(I[i]);
+    const cor = (f, S) => [0, 1, 2, 3].map(j => f * 4 + j).find(j => [0, 1, 2].every(x => s(P[j * 3 + x]) === S[x])), pr = f => ax(f) === 1 ? 2 : ax(f) === 0 ? 1 : 0, dup = {};
+    // نقطة الوش التاني بس بصورة الوش صاحب الشطفة
+    const V = (own, f, S) => { const i = cor(f, S); if (f === own || k === 'A') return i; const id = own + '_' + i; if (dup[id] === undefined) { dup[id] = vtx(i, nOf(i), ins.slice(i * 3, i * 3 + 3)); src[dup[id]] = cor(own, S); } return dup[id]; };
+    for (let f = 0; f < 6; f++) for (let g = f + 1; g < 6; g++) { if (ax(f) === ax(g)) continue; const own = pr(f) > pr(g) ? f : g, o = 3 - ax(f) - ax(g), S = m => { const r = [0, 0, 0]; r[ax(f)] = f % 2 ? -1 : 1; r[ax(g)] = g % 2 ? -1 : 1; r[o] = m; return r; };
+      const a = V(own, f, S(-1)), b2 = V(own, f, S(1)), c2 = V(own, g, S(1)), d = V(own, g, S(-1)); tri(own, a, b2, c2); tri(own, a, c2, d); }
+    for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) { const S = [x, y, z], fs = S.map((m, i) => i * 2 + (m < 0 ? 1 : 0)), own = fs[1]; tri(own, V(own, fs[0], S), V(own, fs[1], S), V(own, fs[2], S)); }
+  }
+  const idx = [], groups = []; F.forEach((l, f) => { groups.push([idx.length, l.length, f]); idx.push(...l); }); const uv = b.attributes.uv.array;
+  return (_bvT[k] = { n: src.length, c: new Float32Array(c), ins: new Float32Array(ins), nor: new Float32Array(nor), src, idx: new Uint16Array(idx), groups, uv: new Float32Array(src.flatMap(i => [uv[i * 2], uv[i * 2 + 1]])) });
+}
+const bvKind = (s, lv) => !lv ? 'O' : lv > 1 ? 'B' : s.tex ? 'C' : 'A';
+const bvUv = (s, T) => { if (!s.uv) return T.uv.slice(); const a = new Float32Array(T.n * 2); T.src.forEach((i, k) => { a[k * 2] = s.uv[i * 2]; a[k * 2 + 1] = s.uv[i * 2 + 1]; }); return a; };
+// بيبني/يغيّر الشكل في مكانه (نفس الـgeometry، فكل اللي بيستخدمها بيتغير معاها)
+function bvSet(g, lv) {
+  const m = g.__bvm, at = (a, n) => new THREE.BufferAttribute(a, n);
+  if (m) { if (m.lv === !!lv) return; g.dispose(); m.lv = !!lv; g.setAttribute('position', at(lv ? m.pB : m.p, 3)); g.setIndex(at(lv ? m.iB : m.i, 1)); }
+  else {
+    const s = g.__bev, k = bvKind(s, lv); if (s.k === k) return; if (s.k) g.dispose(); s.k = k;
+    const T = bvTopo(k), r = bvR(s.w, s.h, s.d), D = [s.w, s.h, s.d], p = new Float32Array(T.n * 3); for (let i = 0; i < p.length; i++) p[i] = T.c[i] * D[i % 3] + T.ins[i] * r;
+    g.setIndex(at(T.idx.slice(), 1)); g.setAttribute('position', at(p, 3)); g.setAttribute('normal', at(T.nor.slice(), 3)); g.setAttribute('uv', at(bvUv(s, T), 2));
+    g.clearGroups(); for (const [a, n, f] of T.groups) g.addGroup(a, n, f);
+  }
+  g.boundingSphere = g.boundingBox = null; delete g.__ii;
+}
+const bvTex = m => Array.isArray(m) || !!(m && (m.map || m.emissiveMap));
+function bvBox(w, h, d, mat, uv) {
+  const m0 = Array.isArray(mat) ? null : mat;
+  if (!bvOk(w, h, d) || (m0 && (m0.transparent || m0.isMeshBasicMaterial))) { const g = new THREE.BoxGeometry(w, h, d); if (uv) g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); return g; }
+  const l = bvLv(); if (bvApplied === null) bvApplied = l;
+  const g = new THREE.BufferGeometry(); g.__bev = { w, h, d, tex: bvTex(mat), uv: uv || null, k: '' }; bvSet(g, l); return g;
+}
+const bvShared = {};   // شكل واحد بيستخدمه ناس كتير (كراتين البضاعة)
+const bvSharedBox = (key, w, h, d, mat) => bvShared[key] || (bvShared[key] = bvBox(w, h, d, mat));
+// مكعب جوه رسمة متجمعة (مبنى، سور، كونتينرات): بنسيب معاه نقطه وهي مشطوفة، والدمج بيختار
+function bvPart(g, w, h, d, fx) {
+  if (!BVP || !bvOk(w, h, d)) return; const r = bvR(w, h, d); if (r < 0.015) return;
+  const T = bvTopo('A'), D = [w, h, d], p = new Float32Array(72); for (let i = 0; i < 72; i++) p[i] = T.c[i] * D[i % 3] + T.ins[i] * r;
+  const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.BufferAttribute(p, 3)); fx(q); g.__bv = q.attributes.position.array;
+}
+function bvMerge(geo, list, count) {
+  if (!list.some(g => g.__bv)) return geo;
+  const l = bvLv(); if (bvApplied === null) bvApplied = l;
+  const p = geo.attributes.position.array, pB = p.slice(), iB = [], A = bvTopo('A').idx, U = count > 65535 ? Uint32Array : Uint16Array; let off = 0;
+  for (const g of list) { const n = g.attributes.position.count;
+    if (g.__bv) { pB.set(g.__bv, off * 3); for (let i = 0; i < A.length; i++) iB.push(A[i] + off); } else if (g.index) for (let i = 0; i < g.index.count; i++) iB.push(g.index.getX(i) + off); else for (let i = 0; i < n; i++) iB.push(i + off);
+    off += n; }
+  geo.__bvm = { p, pB, i: geo.index.array, iB: new U(iB), lv: false }; if (l) bvSet(geo, l); return geo;
+}
+function bvRefresh() {
+  const l = bvLv(); if (bvApplied === null || l === bvApplied) return; bvApplied = l;
+  if (INST.on) { instOff(); INST.on = false; }
+  const roots = [scene]; if (typeof cnVis !== 'undefined' && cnVis.group && !cnVis.group.parent) roots.push(cnVis.group);
+  for (const g of Object.values(bvShared)) bvSet(g, l);
+  for (const r of roots) r.traverse(o => { const g = o.geometry; if (!g || !(g.__bev || g.__bvm) || o.__instMesh) return; bvSet(g, l); o.__iseen = false; });
+}
+// للتجميع: كل المكعبات المشطوفة بصمة واحدة (مكعب 1×1×1) والمقاس لكل نسخة
+function bvInfo(g) {
+  const s = g.__bev; let h = 0; if (s.uv) { h = 2166136261; for (const v of s.uv) h = Math.imul(h ^ (Math.round(v * 1e4) | 0), 16777619); }
+  const z = new THREE.Vector3(s.w, s.h, s.d); return { key: 'bev' + s.k + (h >>> 0).toString(36), c: new THREE.Vector3(), sc: z, size: z, pal: null, slots: null, bev: s.k };
+}
+function bvUnit(g) {
+  const s = g.__bev, T = bvTopo(s.k), geo = new THREE.BufferGeometry(), at = (a, n) => new THREE.BufferAttribute(a.slice(), n);
+  geo.setAttribute('position', at(T.c, 3)); geo.setAttribute('normal', at(T.nor, 3)); geo.setAttribute('uv', at(bvUv(s, T), 2)); geo.setAttribute('aBev', at(T.ins, 3)); geo.setIndex(at(T.idx, 1)); return geo;
+}
+const _bvVS = `
+attribute vec3 aBev;
+vec3 bvS() { return vec3( length( instanceMatrix[ 0 ].xyz ), length( instanceMatrix[ 1 ].xyz ), length( instanceMatrix[ 2 ].xyz ) ); }
+float bvR( vec3 s ) { float a = min( s.x, min( s.y, s.z ) ); float b = s.x + s.y + s.z - a - max( s.x, max( s.y, s.z ) ); return min( a * 0.25, min( 0.01 + 0.02 * b, 0.08 ) ); }`;
+function bvCompile(sh) {
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>' + _bvVS)
+    .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n\tobjectNormal *= bvS();')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\n\t{ vec3 s = bvS(); transformed += aBev * ( bvR( s ) / s ); }');
+}
+
 // ================= Subdivision Surface: المجسمات المكعّبة بقت ناعمة =================
 // كل مجسم ليه "قفص تحكم" بسيط (كام نقطة) وبيتقسم بطريقة Catmull-Clark، فكل مرة تقسيم الوجوه بتبقى 4 أضعاف والسطح يبقى ملفوف ناعم.
 // الحواف ليها درجة حدة (crease): اللي عايزينه حرف يفضل حرف، والباقي يتلف. المستوى 0 = الشكل القديم زي ما هو.
@@ -13861,12 +13974,12 @@ const MIL_SS = {
 
 // ----- في المشهد: كل مجسم ناعم فاكر إزاي يتبني، فلو المستوى اتغير من الإعدادات بيتبني من جديد في مكانه -----
 let ssApplied = null;
-function ssMesh(mk, mat) { const l = ssLv(); if (ssApplied === null) ssApplied = l; const m = new THREE.Mesh(mk(l), mat); m.__ss = mk; return m; }
+function ssMesh(mk, mat) { const l = ssLv(); if (ssApplied === null) ssApplied = l; const m = new THREE.Mesh(bvOff(() => mk(l)), mat); m.__ss = mk; return m; }
 function ssRefresh() {
   const l = ssLv(); if (ssApplied === null || l === ssApplied) return; ssApplied = l;
   if (INST.on) { instOff(); INST.on = false; }
   const roots = [scene]; if (typeof cnVis !== 'undefined' && cnVis.group && !cnVis.group.parent) roots.push(cnVis.group);
-  for (const r of roots) r.traverse(o => { if (!o.__ss) return; const old = o.geometry; o.geometry = o.__ss(l); o.__iseen = false; if (!old.__keep && old !== o.geometry) old.dispose(); });
+  for (const r of roots) r.traverse(o => { if (!o.__ss) return; const old = o.geometry; o.geometry = bvOff(() => o.__ss(l)); o.__iseen = false; if (!old.__keep && old !== o.geometry) old.dispose(); });
 }
 // مجسمات بتتكرر: نبنيها مرة واحدة لكل مستوى
 const _ssC = new Map();
@@ -13947,6 +14060,7 @@ function instSupported() {
 // بصمة الشكل: بنشيل منه المكان والمقاس، والألوان بتتحول لـ"خانات" (كل لون خانة) عشان الألوان تتحط لكل نسخة لوحدها
 function instGeo(g) {
   if (g.__ii !== undefined) return g.__ii;
+  if (g.__bev && g.__bev.k !== 'O') return (g.__ii = bvInfo(g));
   let info = null;
   const pos = g.attributes.position;
   const ok = pos && pos.isBufferAttribute && pos.itemSize === 3 && pos.count > 0 && pos.count <= 12000
@@ -14039,6 +14153,7 @@ function instScan(full) {
     o.__iseen = true;
     if (!instOk(o)) return;
     const gi = o.geometry.__ii, m = o.material, mk = instMatKey(m), pm = !!(gi.pal && m.vertexColors && mk[0] !== 'u');
+    if (gi.bev && mk[0] === 'u') return;   // خامة مخصوصة: الشطفة مش هتتحسب في الكارت، سيبه لوحده
     _iV.setFromMatrixPosition(o.matrixWorld);
     const ck = !pm && m.vertexColors && gi.pal ? ':' + gi.pal.join('.') : '';   // مش هيتلون لكل نسخة: لازم نفس الألوان بالظبط
     const k = gi.key + (pm ? 'P' : ck) + '|' + mk + '|' + (o.castShadow ? 1 : 0) + (o.receiveShadow ? 1 : 0) + (o.frustumCulled ? 1 : 0) + '|' + Math.floor(_iV.x / INST.CELL) + ',' + Math.floor(_iV.z / INST.CELL);
@@ -14091,20 +14206,20 @@ function instPalCompile(sh) {
 }
 function instMake(p, list) {
   const o0 = list[0], g0 = o0.geometry, gi = g0.__ii;
-  const geo = new THREE.BufferGeometry();
-  for (const [nm, at] of Object.entries(g0.attributes)) {
+  const geo = gi.bev ? bvUnit(g0) : new THREE.BufferGeometry();
+  if (!gi.bev) for (const [nm, at] of Object.entries(g0.attributes)) {
     let a = at.array.slice();
     if (nm === 'position') for (let i = 0; i < a.length; i += 3) { a[i] = (a[i] - gi.c.x) / gi.sc.x; a[i + 1] = (a[i + 1] - gi.c.y) / gi.sc.y; a[i + 2] = (a[i + 2] - gi.c.z) / gi.sc.z; }
     if (nm === 'color' && p.pm) { a = new Float32Array(at.count * 3); for (let i = 0; i < at.count; i++) a[i * 3] = gi.slots[i]; }
     geo.setAttribute(nm, new THREE.BufferAttribute(a, at.itemSize, at.normalized));
   }
-  if (g0.index) geo.setIndex(new THREE.BufferAttribute(g0.index.array.slice(), 1));
+  if (g0.index && !gi.bev) geo.setIndex(new THREE.BufferAttribute(g0.index.array.slice(), 1));
   geo.computeBoundingSphere();
   const colored = p.mk[0] !== 'u';
   let mat = o0.material;
   if (colored) {
     mat = o0.material.clone(); mat.color.setRGB(1, 1, 1);
-    if (p.pm) mat.onBeforeCompile = instPalCompile;
+    if (p.pm) mat.onBeforeCompile = instPalCompile; else if (gi.bev) mat.onBeforeCompile = bvCompile;
   }
   const gr = { p, key: gi.key, geo, base: geo.boundingSphere.clone(), mat, own: colored, colored, pm: p.pm, rep: o0.material, repV: o0.material.version, vprog: null, vmat: o0.material.id,
     cast: o0.castShadow, recv: o0.receiveShadow, fc: o0.frustumCulled, mem: [], mesh: null, cap: 0, dirty: true };
